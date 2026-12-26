@@ -1,0 +1,15 @@
+Clear View
+Copyright 2026 Clear View contributors
+
+This project includes modified portions of FlashVSR+ by Ruchang Yao and
+the FlashVSR+ authors, released under the Apache License, Version 2.0.
+https://github.com/OpenImagingLab/FlashVSR_Plus/tree/b515ffc6dba57fdc9ad84c66cadd87d05f27590a
+
+Changes include the resident streaming schedule, attention tile ordering,
+fused GPU operations, temporal window management and integration with the
+Rust checkpoint queue. Source headers identify the adapted modules.
+
+The FlashVSR+ model files, the upstream checkout, NVIDIA software, PyTorch,
+Triton and FFmpeg are separate installations. Their respective terms apply.
+The Orbit demo, Clear View mark and dashboard screenshots are part of this
+distribution.

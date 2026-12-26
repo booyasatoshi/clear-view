@@ -1,0 +1,14 @@
+# CUDA worker only. Install the matching CUDA PyTorch wheel first.
+# These versions match the SM86 kernels and their offline compiler tests.
+setuptools>=70
+torch==2.5.0
+triton==3.1.0
+einops>=0.8
+imageio>=2.37
+imageio-ffmpeg>=0.6
+numpy>=2.0
+opencv-python-headless>=4.10
+Pillow>=10.0
+safetensors>=0.5
+tqdm>=4.66
+huggingface_hub>=0.28

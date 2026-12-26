@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Clear View • pixel steps resolving into a crisp CV</title>
+  <defs>
+    <linearGradient id="arc" x1="19" y1="96" x2="66" y2="20" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5861dc"/><stop offset="0.54" stop-color="#8aaefe"/><stop offset="1" stop-color="#d7f8ff"/>
+    </linearGradient>
+    <linearGradient id="cut" x1="98" y1="21" x2="59" y2="104" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#adffdb"/><stop offset="0.45" stop-color="#51ebc4"/><stop offset="1" stop-color="#0b9aa7"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="29" fill="#091321" stroke="#263748" stroke-width="2"/>
+  <path fill="url(#arc)" d="M15 62C17 39 35 22 59 22H84L73.6 40H58C44.7 40 34.2 49 33 62H15ZM33 66C34 78 43 87 56 88L64 106H51V102H39V96H29V86H22V76H15V66Z"/>
+  <path fill="#778efa" d="M14 84h8v8h-8zM26 99h8v8h-8z"/>
+  <path fill="#5361c6" d="M12 101h5v5h-5z"/>
+  <path fill="url(#cut)" d="M44 50H64L73 72L101 20H121L74 107H69Z"/>
+  <path fill="#055774" d="M64 50L73 72L66 85L55 50Z" opacity=".42"/>
+</svg>
