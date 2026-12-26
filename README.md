@@ -2,22 +2,63 @@
   <img src="web/logo.png" width="116" height="116" alt="Clear View CV mark, from stepped pixels to a sharp edge">
 </p>
 <h1 align="center">Clear View</h1>
-<p align="center"><strong>Upscale 1080p video to 4K, inspect the result in motion and resume from verified frames.</strong></p>
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#examples">Examples</a> · <a href="#performance">Performance</a> · <a href="#how-the-rust-queue-verifies-and-resumes-a-render">Rust</a> · <a href="#how-the-gpu-worker-processes-a-shot">GPU internals</a></p>
+<p align="center"><strong>Turn a 1080p film or episode into a 4K HEVC movie on your own Linux workstation.</strong></p>
+<p align="center"><a href="#battlestar-galactica-face-comparisons">Face comparisons</a> · <a href="#quick-start">Quick start</a> · <a href="#choose-audio-tracks">Audio</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#performance">Performance</a> · <a href="#how-the-rust-queue-verifies-and-resumes-a-render">Rust</a> · <a href="#how-the-gpu-worker-processes-a-shot">GPU internals</a></p>
 
-![Clear View dashboard showing an original mountain sunset clip, both frames, throughput and the completed queue](docs/images/dashboard.png)
+Clear View is an open-source application for **upscaling long videos with AI**. It runs [FlashVSR+ Turbo](https://github.com/OpenImagingLab/FlashVSR_Plus) on a local NVIDIA GPU. The model uses neighboring frames to reconstruct detail as people and objects move. You get a 3840 × 2160 Matroska file at the original frame rate, with your choice of audio tracks, compatible subtitles, attachments and chapters.
 
-Clear View runs on your own Linux workstation. Choose a video and a destination in the browser, then watch the first 4K segment while the rest renders. The queue can pause at a verified checkpoint to release GPU memory. The final Matroska file keeps compatible audio, subtitles, attachments and chapters from the source.
+The project started with the two parts of *Battlestar Galactica*’s 2003 miniseries. A familiar face makes a good test. Can you see more detail around the eyes? Does that detail still look like the same person when they turn their head? And if a single episode ties up a GPU for two days, how soon can you decide whether the result is worth it?
 
-The production profile runs [FlashVSR+ Turbo](https://github.com/OpenImagingLab/FlashVSR_Plus) with PyTorch and Triton. Rust schedules work, prepares overlapping input windows and verifies the encoded video. FFmpeg handles decoding, NVENC and final assembly. The interface uses plain HTML, CSS and JavaScript. It requires no Node build or cloud service.
+We built Clear View so you can **judge the first shots while the rest of the episode renders**. The browser dashboard lines up the source and output, plays completed segments and estimates time from verified frames. A Rust worker checks every segment before recording progress. You can pause to free the GPU and resume from a checkpoint, even after restarting the application.
 
-**Project status** — experimental Linux software, tuned for a dedicated RTX 3090. Start with a clip you can inspect. Super-resolution can invent texture, alter lettering and introduce flicker. Keep your original video.
+For a home theater, keep the original DTS mix, add bass-enhanced Dolby Digital 5.1 and make it the default, or add a dialogue-focused stereo version for a second device. [Choose the tracks](#choose-audio-tracks) when you queue the job. Video and audio stay on your machine. The dashboard works locally or across a trusted LAN.
+
+## Battlestar Galactica face comparisons
+
+These three **same-frame crops** come from Part 1 of the miniseries. The left column shows the 1080p source enlarged 2× with bicubic interpolation. The right column shows the corresponding pixels from the verified 4K HEVC output. Open either PNG for a full-size view.
+
+| 1080p source · bicubic 2× | Clear View · FlashVSR+ Turbo 4K |
+| :---: | :---: |
+| ![Starbuck at the card table, softer highlights and hair in the enlarged source](docs/images/bsg-16999-source.png) | ![The same frame with separated hair strands and more defined eyes in the 4K output](docs/images/bsg-16999-turbo.png) |
+| ![Close-up of Adama’s eyes and brow in the enlarged source](docs/images/bsg-14122-source.png) | ![Adama at the same instant with sharper brows, eyelids and fine lines in the 4K output](docs/images/bsg-14122-turbo.png) |
+| ![Boomer in the hangar, enlarged from the 1080p frame](docs/images/bsg-35029-source.png) | ![The same hangar frame with more distinct eyes and a smoother cheek in the 4K output](docs/images/bsg-35029-turbo.png) |
+
+- **Starbuck · 00:11:49.000 · frame 16,999** — The bright patch across her bangs separates into strands. Look at the shadow around the eyes and the small mark on the cheek. Some of that texture is a model prediction.
+- **Adama · 00:09:49.005 · frame 14,122** — The eyelids and lines across the brow are much more distinct. The original gives little evidence for the exact shape of the finest lines.
+- **Boomer · 00:24:21.001 · frame 35,029** — The hairline and lips have clearer edges. The cheek is also smoother, with less visible grain.
+
+**What to check in motion** — Watch a blink, a turn of the head or the cut to a new shot. Fine detail can shimmer or change shape between frames. Stills show the differences in texture, but only playback can tell you whether they hold up. Keep the source as your reference.
+
+<details>
+<summary>How the frames were matched</summary>
+
+The source runs at 24000/1001 fps. Frame numbers start at zero. For each frame we checked its source presentation time, verified the segment against its SHA-256 receipt and decoded the frame at the matching offset within that segment. The render used the RTX 3090 workstation pipeline behind this project, FlashVSR+ Turbo in BF16, five levels of wavelet color correction and HEVC Main 10 NVENC P7 at QP 13.
+
+| Frame | Source crop, x and y | Width × height in the source | Width × height of each PNG |
+| ---: | ---: | ---: | ---: |
+| 16,999 | 518, 114 | 416 × 352 | 832 × 704 |
+| 14,122 | 704, 212 | 416 × 288 | 832 × 576 |
+| 35,029 | 1100, 122 | 416 × 352 | 832 × 704 |
+
+The output crop uses twice the source coordinates and dimensions. FFmpeg converted both sides from limited-range BT.709 to RGB and saved lossless PNGs. No extra sharpening, denoising or face retouching was applied to the crops.
+
+</details>
+
+The cropped frames from *Battlestar Galactica* (2003) appear here for technical comparison and commentary. Rights remain with their respective owners. The project’s Apache license excludes these stills.
+
+## The dashboard
+
+![Clear View dashboard showing the Orbit demo, matched previews, throughput and a finished render](docs/images/dashboard.png)
+
+Choose a file on the server, set an output folder and filename, and watch the queue from a desktop or phone. The browser uses plain HTML, CSS and JavaScript. Python handles the local server and PyTorch inference, Triton accelerates the GPU calculations, Rust manages checkpoints, and FFmpeg decodes and assembles the movie.
+
+**Project status** — experimental Linux software tuned for an RTX 3090 with 24 GiB of VRAM. Try a short clip with both dialogue and movement before committing to a long render. The [CPU demo](#quick-start) lets you exercise the full dashboard without installing the AI model.
 
 ## Quick start
 
-The explicit `demo` profile runs the whole queue on a CPU with Lanczos scaling and 8-bit software HEVC. Use it to verify your installation, storage permissions, playback and controls before downloading model files. The GPU profile never switches to this renderer automatically.
+The `demo` profile runs the whole queue on a CPU with Lanczos scaling and 8-bit software HEVC. Use it to verify your installation, storage permissions, playback and controls before downloading model files. The GPU profile never switches to this renderer automatically.
 
-Use Ubuntu 24.04 or a similar Linux x86-64 installation, Python 3.11 or 3.12, FFmpeg 6.1 or newer with FFprobe, libx264 and libx265, Git, a C toolchain, and Rust 1.89 or newer. The scripts expect `/usr/bin/python3`, `/usr/bin/ffmpeg`, `/usr/bin/ffprobe` and `/usr/bin/nice`. On Ubuntu, the system packages are `git build-essential python3 python3-venv python3-dev ffmpeg`. Install a recent stable Rust toolchain using [rustup](https://rustup.rs/). The first Cargo build needs network access.
+Use Ubuntu 24.04 or a similar Linux x86-64 installation, Python 3.11 or 3.12, FFmpeg 6.1 or newer with FFprobe, libx264, libx265, AC-3 and AAC encoders, Git, a C toolchain, and Rust 1.89 or newer. The scripts expect `/usr/bin/python3`, `/usr/bin/ffmpeg`, `/usr/bin/ffprobe` and `/usr/bin/nice`. On Ubuntu, the system packages are `git build-essential python3 python3-venv python3-dev ffmpeg`. Install a recent stable Rust toolchain using [rustup](https://rustup.rs/). The first Cargo build needs network access.
 
 ```bash
 git clone https://github.com/booyasatoshi/clear-view.git
@@ -37,9 +78,45 @@ python3 -B clearview.py --profile demo \
 
 Open [127.0.0.1:17860](http://127.0.0.1:17860/). Keep this process running. Open **New upscale**, use **Browse** to select `Orbit.mp4`, then browse to the output folder and select **Use this folder**. Enter `Orbit UHD.mkv` and press **Add to queue**. Watch for **Complete** and open the resulting file in a local player. Stop the idle demo with Ctrl+C before using the same port for the GPU profile.
 
-<img src="docs/images/new-job.png" width="830" alt="New upscale form filled with a source, destination folder and custom MKV filename">
-
 The picker shows folders on the **server**. It never uploads a file from a remote browser. Repeat `--source-root` or `--output-root` for additional existing directories. You can paste an absolute path inside an allowed root. Hidden paths, links, traversal, conflicting filenames and duplicate output reservations are rejected. Each job has its own checkpoint directory. An existing video is never overwritten.
+
+## Choose audio tracks
+
+Open **New upscale** and pick the source video. Clear View reads its streams and lists the available choices under **Audio tracks**. Each row shows which original it comes from, including the language when tagged. Check **Include in MKV** for the tracks you want, then use the **Default** column to choose what plays first.
+
+<img src="docs/images/new-job.png" width="830" alt="New upscale form with original DTS, bass-enhanced Dolby Digital and clear-dialogue AAC selected, with Dolby Digital marked as the default">
+
+| Option | What goes into the final MKV | When to use it |
+| --- | --- | --- |
+| **Originals only** | All compatible source audio, copied without re-encoding. The source default is selected when available. | Keep the existing mix, commentary or language tracks. This is the initial selection. |
+| **Bass enhanced · Dolby Digital 5.1** | A separate six-channel AC-3 track at 640 kbps and 48 kHz, with additional low bass and independent peak control. | Try it for action scenes on a surround system with a subwoofer. |
+| **Clear dialogue · AAC stereo** | A two-channel mix at 48 kHz with a 320 kbps target, a stronger center contribution and gentle compression. | Listen on TV speakers or headphones, or at lower volume. |
+| **All tracks · Dolby default** | All originals and both mixes for every eligible track. The first suitable Dolby mix is selected, preferring the source’s default language track. | Keep the original available for comparison and start playback in enhanced surround. |
+
+For example, on a source with one English DTS 5.1 track, **All tracks · Dolby default** produces **Dolby Digital 5.1 → original DTS 5.1 → AAC stereo**. To start with stereo instead, select its radio button. Clear View writes the chosen default first and sets only its Matroska default flag. A player’s saved language or track preference can override that flag.
+
+- The two enhancements require a continuous **48 kHz 5.1** track with side or back surrounds and a start time within 1 ms of zero. Other audio layouts remain available for stream copy. Clear View checks timing during preparation.
+- Remove any unwanted track individually. Removing the current default moves the selection to another included track. Clearing all boxes produces a silent file. Selecting **Originals only** resets the choices.
+- Each job saves its selections when added. The dashboard shows the track count and default for new jobs. Existing jobs retain their settings. **Play latest 4K** plays a silent checkpoint. Audio is assembled once, in the final MKV.
+- The bundled Orbit MP4 is silent. The screenshot uses a local copy with a synthetic DTS 5.1 stream so you can see all three choices. To run a self-contained test with a bass signal, a center-channel impulse and subtitles, build the Rust binaries and run `python3 -B tests/audio_smoke.py`.
+
+### How Clear View builds the soundtrack
+
+[Audio processing](audio_tracks.py) uses FFmpeg on the CPU. The server inspects the source again when a job is submitted and rejects stale selections, unknown tracks and excluded defaults. For enhanced tracks, it counts decoded samples and checks timestamps against the 48 kHz sample clock before video rendering starts. A discontinuity greater than 2 ms stops preparation. The Rust checkpoint signature and the final publication record include the selection and sample counts.
+
+**Surround.** The preset applies two low-frequency EQ bands, +3.3 dB at 32 Hz (Q 1.15) and +1.35 dB at 58 Hz (Q 1.55). It also sends a small amount of deep bass from each main channel to the low-frequency effects channel. The send uses a coefficient of 0.05 per channel and a linear-phase filter with a 22–48 Hz passband. The filter’s 80 ms delay is removed before the signal is mixed with the existing LFE. The five main channels and the LFE have separate 96 kHz peak limiters, so a loud subwoofer effect does not pull down the dialogue.
+
+**Stereo.** Each side combines its front channel with 0.89 of the center and 0.60 of the corresponding surround. The downmix omits the dedicated LFE channel. A linked 1.75:1 compressor reduces the difference between quiet speech and loud effects. A 192 kHz limiter catches peaks before resampling to 48 kHz and AAC encoding. The actual AAC bitrate varies with the signal.
+
+**Sync and verification.** The [finalizer](finalize.py) copies selected originals, creates the new mixes directly from their source channels and compensates for filter and encoder delay. It checks the stream order, codecs, channel counts, enhanced track metadata, default flags and enhanced packet timing. The last compressed packet can include less than one block of padding, 32 ms for AC-3 or about 21.3 ms for AAC. Both enhanced tracks together add about 432 MB per hour of source audio at the target rates.
+
+To check a finished file, set `OUTPUT` to the path of the MKV and run the following command. The chosen default should appear first with `default=1`.
+
+```bash
+ffprobe -v error -select_streams a \
+  -show_entries stream=index,codec_name,channels,sample_rate,bit_rate,start_time:stream_tags=title,language:stream_disposition=default \
+  -of compact "$OUTPUT"
+```
 
 ## Examples
 
@@ -49,7 +126,7 @@ The picker shows folders on the **server**. It never uploads a file from a remot
 | [Orbit · 4K output](docs/images/demo-output.mp4) | 3840 × 2160 HEVC, 24 fps, 120 frames | The same camera move and silhouette edges after Lanczos scaling |
 | [FlashVSR+ research comparisons](https://flashvsr.tech/) | Examples published by the model authors | How neural reconstruction handles natural footage and motion |
 
-Both bundled videos are silent, original animation. The screenshots show the CPU demo. The downloadable 4K MP4 contains the verified video segments joined by stream copy. The application delivers an MKV. To make a fresh input with FFmpeg built with librsvg, run `python3 examples/make_demo.py "$HOME/Videos/ClearView/Input/Sunset.mp4"`. To compare the two renderers, run the same source through the GPU profile below with a new output name such as `Orbit Turbo.mkv`.
+Both bundled videos are silent, original animation. The dashboard screenshots show the CPU demo. The downloadable 4K MP4 contains the verified video segments joined by stream copy. The application delivers an MKV. To make a fresh input with FFmpeg built with librsvg, run `python3 examples/make_demo.py "$HOME/Videos/ClearView/Input/Sunset.mp4"`. To compare the two renderers, run the same source through the GPU profile below with a new output name such as `Orbit Turbo.mkv`.
 
 ![Matched frame wipe at the same presentation timestamp](docs/images/compare.png)
 
@@ -109,7 +186,7 @@ Replace `0` with the physical index from `nvidia-smi` or a full GPU UUID. Before
 
 - Use trusted local MKV, MP4, MOV, M4V or WebM files. The first video stream must start at zero, be progressive SDR with square pixels, no rotation, and limited-range BT.709. Missing color tags are treated as BT.709. HDR, tone mapping, variable frame rates and interlaced material are outside this profile.
 - FlashVSR+ takes 1920 × 1080. The CPU demo also takes smaller even 16:9 sizes and supports inputs up to 3840 × 2160. Both produce 3840 × 2160. Accepted rates are `24000/1001`, 24, 25, `30000/1001`, 30, 50, `60000/1001` and 60 fps. A CPU scan checks presentation times against that cadence within 2 ms and records likely cuts from a 320 × 180 analysis stream.
-- The first video is replaced. Audio, subtitles and attachments are copied when Matroska supports them. MOV text subtitles are converted to SubRip, which can lose styling. Additional video tracks and data streams are omitted. Conversion or verification failures stop publication. Only the final MKV includes sound.
+- The first video is replaced. Clear View copies the selected original audio, subtitles and attachments when Matroska supports them, and encodes any [requested enhancements](#choose-audio-tracks). MOV text subtitles are converted to SubRip, which can lose styling. Additional video tracks and data streams are omitted. Conversion or verification failures stop publication. Only the final MKV includes sound.
 
 ## Monitoring and control
 
@@ -119,7 +196,7 @@ Replace `0` with the physical index from `nvidia-smi` or a full GPU UUID. Before
 
 ### Optional LAN access
 
-The default listener is loopback. To add a trusted private subnet, append `--lan` followed by the workstation's IPv4 interface address and prefix, for example `--lan 10.1.2.3/24`. Open `http://10.1.2.3:17860/` using the actual address. Other private subnets and public addresses are rejected. Use the private code from `$HOME/.local/state/clear-view/control-code.txt`, or the file under your custom state directory, for remote browsing, queueing and controls.
+The default listener is loopback. To add a trusted private subnet, append `--lan` followed by the workstation's IPv4 interface address and prefix, for example `--lan 10.1.2.3/24`. Open `http://10.1.2.3:17860/` using the actual address. Other private subnets and public addresses are rejected. Use the private code from `$HOME/.local/state/clear-view/control-code.txt`, or the file under your custom state directory, for remote browsing, inspecting audio, queueing and controls.
 
 **Security boundary** — anyone on the allowed subnet can see status, video names, frames and available clips. HTTP provides no encryption. Local users on the same host can control the dashboard through loopback. Use a trusted single-user machine, keep the port off the internet and restrict each root to media you intend to share. For encrypted remote access, leave LAN mode disabled and use an SSH tunnel from a trusted client. Never share the control code, job directory or worker logs publicly.
 
@@ -166,7 +243,7 @@ engine/target/release/clear-view-engine dry-run "$JOB"
 engine/target/release/clear-view-engine run "$JOB"
 ```
 
-The FlashVSR+ startup checks require at least 23,550 MiB of free GPU memory and a temperature of 78 °C or below. The engine also checks for 76 GiB of available host RAM, 14 GiB free in `/dev/shm` and 6 GiB free for checkpoints. Exit code 75 indicates a resource wait. The explicit `demo` profile uses software scaling and encoding to exercise the queue without CUDA.
+The FlashVSR+ startup checks require at least 23,550 MiB of free GPU memory and a temperature of 78 °C or below. The engine also checks for 76 GiB of available host RAM, 14 GiB free in `/dev/shm` and 6 GiB free for checkpoints. Exit code 75 indicates a resource wait. The `demo` profile uses software scaling and encoding to exercise the queue without CUDA.
 
 For FlashVSR+, run `bash input/build.sh` to build the [Rust RGB window helper](input/rgb_window.rs). It copies interleaved RGB floats directly into channel planes, using AVX2 on supported x86-64 CPUs and scalar copies elsewhere. It rearranges pixels without changing their numerical values.
 
@@ -194,7 +271,7 @@ verifier/target/release/clear-view-verify "$SEGMENT" 93 24000/1001 flashvsr
 
 Under `output/Part-1/.pending`, `rendered.json` records a flushed encode and `commit.json` records verified data ready for publication. Restarting rechecks contiguous checkpoints and recovers unfinished transactions. Partial encodes are preserved separately.
 
-The [finalizer](finalize.py) derives segment durations from differences between rounded absolute frame times to prevent cumulative drift. It stream-copies video and compatible source tracks, converts MOV text subtitles to SubRip and checks final cadence, streams and chapters. Keep space for both checkpoints and the assembled MKV.
+The [finalizer](finalize.py) derives segment durations from differences between rounded absolute frame times to prevent cumulative drift. It copies the video and selected compatible tracks, renders any enhanced mixes, converts MOV text subtitles to SubRip and checks final cadence, streams and chapters. Keep space for both checkpoints and the assembled MKV.
 
 Before linking the verified MKV into place, the finalizer persists `mux.json` with the digest and file and directory identities. Recovery can finish the link or recognize an already published file. A conflicting destination stops the job. The engine rechecks the result, writes `finished.json` and retires the journal. Use filesystems supporting hard links and directory synchronization.
 
@@ -249,6 +326,8 @@ python -B gpu/offline.py
 | Waiting or retry requested | Check GPU availability, temperature, available RAM, shared memory and both filesystems. Read the local worker log, correct the cause, then use **Retry job**. |
 | Original clip will not play | Request the H.264 copy or download the HEVC checkpoint. H.264 compatibility encoding uses CPU and may take a few seconds. |
 | Output never appears | The final MKV is linked into place after muxing and verification. Check free space and hard-link support in the destination folder. A conflicting file blocks publication. |
+| Only original audio appears | Check for a 48 kHz 5.1 stream that starts at zero. The bundled Orbit video has no audio. |
+| The wrong track plays first | Inspect the default flag with FFprobe and check the player’s preferred language and saved track. |
 | Dashboard stopped | Start it again with the same state directory, roots, profile and device. A previous engine may still hold the dashboard lock until it exits. Keep both source and checkpoints in place. |
 
 The default state directory is `~/.local/state/clear-view`. Each `jobs/<id>/` includes the private request, queue state, worker log and, after preparation, the source fingerprint, cut list and segment files. Source paths remain in these local records. Keep the state directory private and outside the media roots. Each state directory permits one dashboard worker. Do not run two state directories on the same GPU concurrently.
@@ -257,6 +336,6 @@ To retire a failed job or archive completed checkpoints, first stop the idle das
 
 ## Contributing and license
 
-See [Contributing](CONTRIBUTING.md) for the test matrix, hardware comparisons and privacy guidelines. The [CI workflow](.github/workflows/check.yml) builds both locked Rust crates and runs CPU checks, including a 4K render with audio and a caption.
+See [Contributing](CONTRIBUTING.md) for the test matrix, hardware comparisons and privacy guidelines. The [CI workflow](.github/workflows/check.yml) builds both locked Rust crates and runs CPU checks, including 4K renders with original, enhanced and silent soundtracks, timing checks and captions.
 
-Clear View is licensed under [Apache 2.0](LICENSE). Read the [attribution notice](NOTICE) for the modified components. Credit goes to the [FlashVSR+ authors](https://github.com/OpenImagingLab/FlashVSR_Plus) for the model and original implementation. Download the [weights](https://huggingface.co/ruchangyao/FlashVSR_plus) separately. Use footage you have the right to process and share.
+Clear View’s code is licensed under [Apache 2.0](LICENSE). The *Battlestar Galactica* comparison stills are excluded. Read the [attribution notice](NOTICE) for the modified components. Credit goes to the [FlashVSR+ authors](https://github.com/OpenImagingLab/FlashVSR_Plus) for the model and original implementation. Download the [weights](https://huggingface.co/ruchangyao/FlashVSR_plus) separately. Use footage you have the right to process and share.

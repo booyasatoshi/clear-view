@@ -36,7 +36,7 @@ class QueueTests(unittest.TestCase):
             filename="Field notes 4K.mkv",
         )
         self.queue = self.open_queue()
-        probe = patch("jobs.probe", return_value="25/1")
+        probe = patch("jobs.probe", return_value=("25/1", []))
         self.probe = probe.start()
         self.addCleanup(probe.stop)
 
@@ -192,7 +192,7 @@ class QueueTests(unittest.TestCase):
 
         def probe(*args):
             barrier.wait()
-            return "25/1"
+            return "25/1", []
 
         def submit(name):
             try:
@@ -405,10 +405,16 @@ class AccessTests(unittest.TestCase):
 
 class MediaChecks(unittest.TestCase):
     def probe(self, profile="flashvsr", **changes):
-        info = {"width": 1920, "height": 1080, "r_frame_rate": "25/1", **changes}
+        info = {
+            "codec_type": "video",
+            "width": 1920,
+            "height": 1080,
+            "r_frame_rate": "25/1",
+            **changes,
+        }
         response = json.dumps({"streams": [info]}).encode()
         with patch("jobs.sp.check_output", return_value=response):
-            return jobs.probe(Path("input.mp4"), profile)
+            return jobs.probe(Path("input.mp4"), profile)[0]
 
     def test_profile_geometry_and_rate(self):
         self.assertEqual(self.probe(), "25/1")
@@ -431,6 +437,18 @@ class MediaChecks(unittest.TestCase):
                 self.probe(**changes)
         with self.assertRaises(jobs.Invalid):
             self.probe("demo", width=160, height=91)
+
+    def test_selects_video_when_audio_comes_first(self):
+        audio = {"codec_type": "audio", "codec_name": "aac", "channels": 2}
+        video = {"codec_type": "video", "width": 1920, "height": 1080, "r_frame_rate": "24/1"}
+        for streams in [[audio], [audio, video]]:
+            response = json.dumps({"streams": streams}).encode()
+            with patch("jobs.sp.check_output", return_value=response):
+                if len(streams) == 1:
+                    with self.assertRaises(jobs.Invalid):
+                        jobs.probe(Path("audio-only.mkv"), "demo")
+                else:
+                    self.assertEqual(jobs.probe(Path("av.mkv"), "demo"), ("24/1", streams))
 
     def test_corrupt_and_missing_video_streams(self):
         for response in (b"unreadable", b"{}", b'{"streams":[]}'):

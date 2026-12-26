@@ -16,9 +16,12 @@ done
 python3 -B -m unittest discover -s tests
 python3 -B gpu/test_worker.py
 python3 -B tests/smoke.py
+python3 -B tests/audio_smoke.py
 ```
 
-The smoke test creates an isolated server, temporary media with silent audio and a caption, and a 4K render. It checks both the API and the actual file. For UI changes, test narrow and large screens, keyboard navigation, the local form, rejected remote authentication and a successful job. Verify that the selected frame and playing segment stay pinned when new progress arrives.
+The smoke test creates an isolated server, temporary media with silent audio and a caption, and a 4K render. It checks both the API and the actual file. The audio smoke test uses generated channels to check default selection, bass response, timing, original packet preservation and silent output. Use synthetic test sources for audio changes.
+
+For UI changes, test narrow and large screens, keyboard navigation, the local form, rejected remote authentication and a successful job. Verify that the selected frame and playing segment stay pinned when new progress arrives.
 
 ## Changes to rendering
 

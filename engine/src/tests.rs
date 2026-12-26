@@ -48,6 +48,37 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn resume_locks_the_audio_plan_and_sample_counts() {
+    let d = Fixture::new();
+    let config = d.0.join("job.json");
+    let mut request = read_json(&config).unwrap();
+    let legacy = Config::load(&d.0).unwrap();
+    assert!(legacy.job.get("audio").is_none());
+    assert!(legacy.job.get("audio_samples").is_none());
+    request["audio"] = json!({"include":["surround:0","original:0"],"default":"surround:0"});
+    request["audio_samples"] = json!({"0":800000});
+    write_json(&config, &request, true).unwrap();
+    let cfg = Config::load(&d.0).unwrap();
+    let dir = d.0.join("output/Part-1");
+    fs::create_dir_all(&dir).unwrap();
+    write_json(&dir.join("source.json"), &cfg.job, false).unwrap();
+    dry_run(&cfg).unwrap();
+
+    for (key, change) in [
+        ("audio", json!({"include":[],"default":null})),
+        ("audio_samples", json!({"0":799999})),
+    ] {
+        let mut changed = request.clone();
+        changed[key] = change;
+        write_json(&config, &changed, true).unwrap();
+        let err = dry_run(&Config::load(&d.0).unwrap()).unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Checkpoint configuration mismatch"));
+    }
+}
+
+#[test]
 fn scene_and_overlap_scheduling() {
     let p = Plan::choose(0, 500, false, true, &[]);
     assert_eq!(
@@ -185,6 +216,9 @@ fn mux_receipt_and_destination_protection() {
         "bytes":meta.len(),"path":cfg.dst,"sha256":file_hash(&cfg.dst).unwrap(),
         "frames":cfg.total,"id":cfg.job["id"],"source_sha256":cfg.job["sha256"]});
     let journal = d.0.join(".pending/mux.json");
+    let mut unrelated = proof.clone();
+    unrelated["audio"] = json!({"include":[],"default":null});
+    assert!(publication(&cfg, &unrelated, true).is_err());
     write_json(&journal, &proof, false).unwrap();
     assert!(!completion(&cfg, &d.0).unwrap());
     fs::write(&cfg.dst, b"MOVIE").unwrap();

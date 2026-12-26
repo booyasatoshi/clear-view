@@ -264,8 +264,15 @@ impl Config {
             "Invalid source or cuts SHA-256",
         )?;
         // Extra dashboard fields are deliberately excluded from the immutable signature.
-        let job = json!({"id":field("id")?,"source":source,"destination":dst,"frames":total,"sha256":sha,
+        let mut job = json!({"id":field("id")?,"source":source,"destination":dst,"frames":total,"sha256":sha,
                        "gpu":gpu,"fps":fps,"profile":profile,"cuts_sha256":cuts_sha,"pipeline":PIPELINE});
+        // Prevent a resume or mux recovery from silently changing the chosen soundtrack.
+        // Preserve the original signature for pre-selection jobs.
+        for key in ["audio", "audio_samples"] {
+            if let Some(value) = raw.get(key) {
+                job[key] = value.clone();
+            }
+        }
         Ok(Self {
             root,
             ep,
@@ -766,6 +773,8 @@ fn publication(cfg: &Config, proof: &V, require_file: bool) -> R<()> {
             && proof["frames"] == cfg.total
             && proof["id"] == cfg.job["id"]
             && proof["source_sha256"] == cfg.job["sha256"]
+            && proof["audio"] == cfg.job["audio"]
+            && proof["audio_samples"] == cfg.job["audio_samples"]
             && proof["sha256"].as_str().is_some_and(is_digest),
         "Invalid publication proof or destination folder changed",
     )?;

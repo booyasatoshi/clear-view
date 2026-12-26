@@ -13,3 +13,8 @@ The FlashVSR+ model files, the upstream checkout, NVIDIA software, PyTorch,
 Triton and FFmpeg are separate installations. Their respective terms apply.
 The Orbit demo, Clear View mark and dashboard screenshots are part of this
 distribution.
+
+The Battlestar Galactica (2003 miniseries) comparison crops in
+docs/images/bsg-*.png are included for technical analysis and commentary.
+They remain the property of their respective rights holders and are
+excluded from the Apache License for Clear View.

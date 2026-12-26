@@ -14,6 +14,8 @@ import threading
 import time
 import traceback
 
+import audio_tracks
+
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE / "engine/target/release/clear-view-engine"
 EXTENSIONS = {".mkv", ".mp4", ".mov", ".m4v", ".webm"}
@@ -58,9 +60,14 @@ def signature(path):
     return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
 
 
+def revision(identity):
+    """Opaque revision for the source whose tracks were displayed by the picker."""
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
 def probe(path, profile):
     try:
-        info = json.loads(
+        streams = json.loads(
             sp.check_output(
                 [
                     "ffprobe",
@@ -70,8 +77,6 @@ def probe(path, profile):
                     "file",
                     "-format_whitelist",
                     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2",
-                    "-select_streams",
-                    "v:0",
                     "-show_streams",
                     "-of",
                     "json",
@@ -80,8 +85,9 @@ def probe(path, profile):
                 timeout=12,
                 stderr=sp.DEVNULL,
             )
-        )["streams"][0]
-    except (sp.SubprocessError, ValueError, KeyError, IndexError):
+        )["streams"]
+        info = next(s for s in streams if s.get("codec_type") == "video")
+    except (sp.SubprocessError, ValueError, KeyError, StopIteration):
         raise Invalid("Choose a readable local MKV, MP4, MOV, M4V or WebM video.") from None
     w, h = info.get("width", 0), info.get("height", 0)
     require(
@@ -107,7 +113,7 @@ def probe(path, profile):
     )
     fps = info.get("r_frame_rate")
     require(fps in RATES, "Supported frame rates are 23.976, 24, 25, 29.97, 30, 50, 59.94 and 60.")
-    return fps
+    return fps, streams
 
 
 def scan(source, rate, log):
@@ -234,12 +240,30 @@ class Queue:
                     response["files"].append(dict(path=str(p), name=p.name, bytes=p.stat().st_size))
         return response
 
-    def validate(self, source, directory, filename):
+    def source_file(self, source):
         src, _ = self.locate("source", source)
-        dest, _ = self.locate("destination", directory)
         require(
             src.is_file() and src.suffix.lower() in EXTENSIONS, "Choose a supported video file."
         )
+        return src
+
+    def check_media(self, src):
+        identity = signature(src)
+        require(self.probing.acquire(False), "Another file is being checked. Try again shortly.")
+        try:
+            fps, streams = probe(src, self.profile)
+            require(signature(src) == identity, "The source changed. Choose the video again.")
+            return identity, fps, streams
+        finally:
+            self.probing.release()
+
+    def inspect(self, source):
+        identity, _, streams = self.check_media(self.source_file(source))
+        return dict(audio_tracks.describe(streams), revision=revision(identity))
+
+    def validate(self, source, directory, filename):
+        src = self.source_file(source)
+        dest, _ = self.locate("destination", directory)
         require(dest.is_dir() and os.access(dest, os.W_OK | os.X_OK), "Choose a writable folder.")
         require(
             isinstance(filename, str)
@@ -257,14 +281,19 @@ class Queue:
         )
         return src, dst
 
-    def add(self, source, directory, filename):
+    def add(self, source, directory, filename, audio=None, expected_revision=None):
         src, dst = self.validate(source, directory, filename)
-        identity = signature(src)
-        require(self.probing.acquire(False), "Another file is being checked. Try again shortly.")
-        try:
-            fps = probe(src, self.profile)
-        finally:
-            self.probing.release()
+        identity, fps, streams = self.check_media(src)
+        require(
+            expected_revision is None or expected_revision == revision(identity),
+            "The source changed. Choose the video again to refresh its audio tracks.",
+        )
+        options = {}
+        if audio is not None:
+            try:
+                options["audio"] = audio_tracks.validate(streams, audio)
+            except ValueError as exc:
+                raise Invalid(str(exc)) from None
         with self.lock:
             require(
                 all(
@@ -288,6 +317,7 @@ class Queue:
                     profile=self.profile,
                     gpu=self.gpu,
                     fps=fps,
+                    **options,
                 ),
             )
             self.mark(folder, "queued")
@@ -298,13 +328,25 @@ class Queue:
         require(isinstance(data, dict), "Invalid job request.")
         if data.get("action") == "browse" and set(data) == {"action", "kind", "path"}:
             return self.browse(data["kind"], data["path"])
-        if data.get("action") == "add" and set(data) == {
-            "action",
-            "source",
-            "directory",
-            "filename",
-        }:
-            return self.add(data["source"], data["directory"], data["filename"])
+        if data.get("action") == "inspect" and set(data) == {"action", "source"}:
+            return self.inspect(data["source"])
+        fields = {"action", "source", "directory", "filename"}
+        if data.get("action") == "add" and set(data) in (
+            fields,
+            fields | {"audio"},
+            fields | {"audio", "revision"},
+        ):
+            if "audio" in data:
+                require(isinstance(data["audio"], dict), "Choose valid audio tracks.")
+            if "revision" in data:
+                require(isinstance(data["revision"], str), "Invalid source revision.")
+            return self.add(
+                data["source"],
+                data["directory"],
+                data["filename"],
+                data.get("audio"),
+                data.get("revision"),
+            )
         raise Invalid("Invalid job request.")
 
     def mark(self, folder, state, message=""):
@@ -320,6 +362,7 @@ class Queue:
                         id=f.name,
                         name=Path(r["source"]).name,
                         output=Path(r["destination"]).name,
+                        **({"audio": r["audio"]} if "audio" in r else {}),
                         **read(f / "queue.json"),
                     )
                 )
@@ -376,8 +419,19 @@ class Queue:
                 not os.path.lexists(dest),
                 "The output path is now occupied. Move the other file before retrying.",
             )
-        if not (f / "job.json").exists():
+        if (f / "job.json").exists():
+            require(
+                read(f / "job.json").get("audio") == request.get("audio"),
+                "The audio selection changed after preparation. Restore the original job records.",
+            )
+        else:
             self.validate(str(src), str(dest.parent), dest.name)
+            details = {}
+            if "audio" in request:
+                try:
+                    details["audio_samples"] = audio_tracks.sample_counts(src, request["audio"])
+                except ValueError as exc:
+                    raise Invalid(str(exc)) from None
             with src.open("rb") as file:
                 digest = hashlib.file_digest(file, "sha256").hexdigest()
             frames, cuts = scan(src, float(Fraction(request["fps"])), log)
@@ -387,6 +441,7 @@ class Queue:
                 f / "job.json",
                 dict(
                     **request,
+                    **details,
                     frames=frames,
                     sha256=digest,
                     cuts_sha256=hashlib.sha256(cuts).hexdigest(),

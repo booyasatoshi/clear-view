@@ -12,6 +12,8 @@ import subprocess as sp
 import sys
 import tempfile
 
+import audio_tracks
+
 
 def require(condition, why):
     if not condition:
@@ -88,14 +90,18 @@ def manifest(folder, frames, fps):
     return "\n".join(lines) + "\n", size
 
 
-def verify(target, original, count, fps):
+def verify(target, original, count, fps, audio=None, samples=None):
     info = probe(target)
     vs = streams(info, "video")
     require(
         vs and vs[0]["codec_name"] == "hevc" and vs[0]["width"] == 3840 and vs[0]["height"] == 2160,
         "Unexpected final video",
     )
+    if audio is not None:
+        audio_tracks.verify(target, original["streams"], info["streams"], audio, samples)
     for kind in ("audio", "subtitle", "attachment"):
+        if kind == "audio" and audio is not None:
+            continue
         incoming, result = streams(original, kind), streams(info, kind)
         require(len(result) == len(incoming), f"Missing {kind} track")
         for a, b in zip(incoming, result):
@@ -184,6 +190,8 @@ def recover(journal_path, job, dst, directory):
         and proof["path"] == str(dst)
         and proof["frames"] == job["frames"]
         and proof["source_sha256"] == job["sha256"]
+        and proof.get("audio") == job.get("audio")
+        and proof.get("audio_samples") == job.get("audio_samples")
         and proof["id"] == job["id"],
         "Unrelated publication journal",
     )
@@ -236,9 +244,19 @@ def finalize(root):
         return
     require(not os.path.lexists(dst), "Destination already exists")
     data, size = manifest(folder, job["frames"], fps)
+    original = probe(source)
+    audio = samples = None
+    # Requests queued by older clients retain the original stream-copy behavior.
+    audio_args = ["-map", "1:a?"]
+    if "audio" in job:
+        audio = audio_tracks.validate(original["streams"], job["audio"])
+        samples = job.get("audio_samples")
+        if samples is None:
+            samples = audio_tracks.sample_counts(source, audio, original["streams"])
+        audio_args = audio_tracks.options(original["streams"], audio, samples)
+        size += audio_tracks.extra_bytes(audio, samples)
     if shutil.disk_usage(dst.parent).free < size + (1 << 30):
         raise SystemExit(75)
-    original = probe(source)
     with (
         tempfile.NamedTemporaryFile(mode="w", dir=folder, suffix=".ffconcat") as index,
         tempfile.TemporaryDirectory(prefix=".clear-view-", dir=dst.parent) as stage,
@@ -267,8 +285,9 @@ def finalize(root):
             str(source),
             "-map",
             "0:v:0",
-            "-map",
-            "1:a?",
+            "-c",
+            "copy",
+            *audio_args,
             "-map",
             "1:s?",
             "-map",
@@ -277,14 +296,12 @@ def finalize(root):
             "1",
             "-map_chapters",
             "1",
-            "-c",
-            "copy",
         ]
         for i, s in enumerate(streams(original, "subtitle")):
             if s["codec_name"] == "mov_text":
                 cmd.extend([f"-c:s:{i}", "srt"])
         sp.run([*cmd, str(tmp)], check=True)
-        verify(tmp, original, job["frames"], fps)
+        verify(tmp, original, job["frames"], fps, audio, samples)
         with tmp.open("rb") as f:
             os.fsync(f.fileno())
         sync_dir(stage)
@@ -298,6 +315,8 @@ def finalize(root):
                 "path": str(dst),
                 "frames": job["frames"],
                 "source_sha256": job["sha256"],
+                "audio": job.get("audio"),
+                "audio_samples": job.get("audio_samples"),
                 "sha256": digest(tmp),
                 "bytes": st.st_size,
                 "file_id": identity(st),

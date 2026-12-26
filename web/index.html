@@ -457,11 +457,33 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
 #jobRemember {accent-color:var(--green);width:16px;height:16px;margin:0}
 #jobWarning {color:var(--amber)}
 #jobDialog .field {display:block;font-size:14px;font-weight:650;margin:16px 0 7px}
-#jobDialog input:not([type=checkbox]),.filterField {background:#090d13;border:1px solid #3e4754;border-radius:8px;padding:10px 12px;display:block;width:100%;min-width:0;font-size:16px;line-height:1.4;color:var(--white)}
+#jobDialog input:is([type=text],[type=password]),.filterField {background:#090d13;border:1px solid #3e4754;border-radius:8px;padding:10px 12px;display:block;width:100%;min-width:0;font-size:16px;line-height:1.4;color:var(--white)}
 #jobDialog input::placeholder,#filterFiles::placeholder {color:#8591a5;font-size:14px}
 #jobDialog input:disabled,#pickerDialog input:disabled {opacity:.6}
 .fileRow .btn {flex:none;min-height:44px}
 #jobRunHint {margin-top:8px;font-size:13px}
+#audioPanel {margin-top:18px;font-size:14px}
+#audioPanel .spread {flex-wrap:wrap;gap:6px 14px}
+#audioPanel .cluster {flex-wrap:wrap;gap:5px 14px}
+#audioPanel button {font-size:13px;min-height:25px}
+#audioPanel .sub {font-size:13px}
+#audioTracks {margin:7px 0;border:1px solid #303945;border-radius:10px;background:#0d1117}
+.trackRow {display:grid;grid-template-columns:minmax(0,1fr) 76px;align-items:stretch;padding-inline:13px 3px}
+#audioRows .trackRow {border-top:1px solid var(--line)}
+.trackHead {color:var(--muted);font-size:12px;padding-block:6px;background:#191f29;border-radius:9px 9px 0 0}
+.trackHead span:last-child {text-align:center}
+.trackRow label {display:flex;align-items:center;gap:11px;min-height:45px;cursor:pointer;padding-block:8px}
+.trackRow label:last-child {justify-content:center}
+.trackRow label:has(:disabled) {cursor:default}
+.trackRow input {accent-color:var(--green);margin:0;width:17px;height:17px;flex:none;cursor:inherit}
+.trackRow:has(:checked) {background:#121c21}
+.trackRow:has([type=radio]:checked) {background:#132824}
+.trackRow:last-child {border-radius:0 0 9px 9px}
+.trackRow b {font-weight:600}
+.trackRow label span {overflow-wrap:anywhere}
+.trackRow small {display:block;color:var(--muted);margin-top:1px;font-size:12px}
+#audioStatus {margin-top:5px;overflow-wrap:anywhere}
+#audioStatus[data-warning=true] {color:var(--amber)}
 .sheetActions {display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;padding-top:18px;border-top:1px solid var(--line);margin-top:20px}
 .sheetActions .btn {min-height:40px}
 .errorBox {background:#351f23;color:#ffaba6;border-radius:8px;font-size:14px;padding:11px 13px;line-height:1.5;margin-top:12px;overflow-wrap:anywhere}
@@ -530,6 +552,8 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
   .sheetActions .btn {font-size:13px;padding-inline:10px}
   #jobAccess {padding:10px}
   #jobDialog .field {margin:13px 0 5px}
+  .trackRow {grid-template-columns:minmax(0,1fr) 58px;padding-inline:10px 3px}
+  .trackRow label {gap:8px;font-size:13px}
   #pickerItems button {font-size:14px;padding:10px 6px;gap:8px}
   #pickerCount {width:100%}
 }
@@ -721,6 +745,7 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
           <div class="sub" id="disk"></div>
         </div>
         <div id="partRows"></div>
+        <div id="jobAudio" class="sub" hidden></div>
       </section>
       <section class="panel device" id="device">
         <div class="spread">
@@ -863,7 +888,7 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
     <div id="jobEntry">
       <label class="field" for="jobCode">Dashboard code</label>
       <input id="jobCode" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256" aria-describedby="jobAccessHelp">
-      <p id="jobAccessHelp" class="sub">Enter your server’s private code to browse folders or add jobs.</p>
+      <p id="jobAccessHelp" class="sub">Enter your server’s private code to browse files, inspect tracks and add jobs.</p>
       <label class="check"><input id="jobRemember" type="checkbox">Remember in this tab</label>
     </div>
     <div class="spread sub" id="jobStored" hidden>Code saved in this tab<button id="jobForget" class="linkBtn">Forget code</button></div>
@@ -882,6 +907,29 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
   <label class="field" for="jobFilename">Output filename</label>
   <input id="jobFilename" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Choose a name ending in .mkv" required>
   <p class="sub" id="jobRunHint"></p>
+  <section id="audioPanel" aria-labelledby="audioTitle">
+    <div class="spread">
+      <strong id="audioTitle">Audio tracks</strong>
+      <div class="cluster">
+        <button class="linkBtn" id="audioReset" hidden>Originals only</button>
+        <button class="linkBtn" id="audioPreset" hidden>All tracks · Dolby default</button>
+      </div>
+    </div>
+    <div id="audioTracks" role="group" aria-labelledby="audioTitle" hidden>
+      <div class="trackRow trackHead" aria-hidden="true"><span>Include in MKV</span><span>Default</span></div>
+      <div id="audioRows"></div>
+    </div>
+    <div class="cluster">
+      <p id="audioStatus" class="sub" role="status"></p>
+      <button class="linkBtn" id="audioRetry" hidden>Check tracks</button>
+    </div>
+  </section>
+  <template id="audioTrack">
+    <div class="trackRow">
+      <label><input type="checkbox"><span><b></b><small></small></span></label>
+      <label><input type="radio" name="audioDefault"></label>
+    </div>
+  </template>
   <div id="jobError" class="errorBox" role="alert" hidden></div>
   <div class="sheetActions">
     <button id="cancelJob" class="btn">Cancel</button>
@@ -1384,6 +1432,7 @@ function clearJobCode(){
   forget();
   $('jobCode').value='';$('jobRemember').checked=false;
   jobCodeState();
+  resetAudio();
 }
 $('jobForget').onclick=()=>{clearJobCode();$('jobCode').focus();};
 function openJob(){
@@ -1393,14 +1442,14 @@ function openJob(){
   $('jobRemember').checked=false;nameSuggestion='';
   text('profileHint',profileText[profile]);
   text('jobRunHint',legacy?'This job follows the current set of videos. Existing files stay untouched.':'Jobs run one at a time. Use a new filename to keep existing files safe.');
-  jobCodeState();jobError();feedback('');
+  jobCodeState();jobError();feedback('');resetAudio();
   jobsSheet.showModal();
   $(!jobLocal && !readCode()?'jobCode':'jobSource').focus({preventScroll:true});
 }
 $('newUpscale').onclick=$('startUpscale').onclick=openJob;
 $('cancelJob').onclick=$('closeJob').onclick=()=>{if(!requestActive) jobsSheet.close();};
 jobsSheet.oncancel=e=>{if(requestActive)e.preventDefault();};
-jobsSheet.onclose=()=>{$('jobCode').value='';$('jobRemember').checked=false;};
+jobsSheet.onclose=()=>{$('jobCode').value='';$('jobRemember').checked=false;resetAudio();};
 function suggestName(){
   const file=$('jobSource').value.split('/').at(-1);
   const field=$('jobFilename');
@@ -1408,7 +1457,137 @@ function suggestName(){
   const base=file.replace(/\.[^.]+$/,'') || file;
   field.value=nameSuggestion=base ? base+' - 4K.mkv' : '';
 }
-$('jobSource').oninput=suggestName;
+$('jobSource').oninput=()=>{suggestName();checkAudio(450);};
+
+// Audio inspection shares the authenticated job endpoint, but must not lock the
+// picker or the path field while the user is still typing.
+let audioPlan=null, audioQuery=null, audioTimer;
+function jobCode(){
+  return jobLocal?'local':readCode()||$('jobCode').value.trim();
+}
+function postJob(body,code,signal){
+  return fetch('/api/jobs',{mode:'same-origin',method:'POST',redirect:'error',cache:'no-store',credentials:'same-origin',
+    headers:{'Content-Type':'application/json','X-Clear-View-Control':code},
+    signal,body:JSON.stringify(body)});
+}
+function audioStatus(message,warning=false,retry=false){
+  text('audioStatus',message);
+  $('audioStatus').dataset.warning=String(warning);
+  visible('audioRetry',retry);
+}
+function resetAudio(){
+  clearTimeout(audioTimer);
+  audioQuery?.abort();
+  audioQuery=audioPlan=null;
+  $('audioRows').replaceChildren();
+  for(const id of ['audioTracks','audioReset','audioPreset']) visible(id,false);
+  $('addJob').disabled=true;
+  audioStatus('Choose a source video to see its original tracks and available enhancements.');
+}
+function syncAudio(){
+  $('addJob').disabled=requestActive || audioPlan.source!==$('jobSource').value;
+  const {rows,preferred}=audioPlan;
+  const chosen=rows.filter(r=>r.include.checked);
+  // If the selected default is removed, prefer the source default when available.
+  const first=chosen.find(r=>r.radio.checked)||chosen.find(r=>r.id===preferred)||chosen[0];
+  for(const r of rows){
+    r.include.disabled=requestActive;
+    r.radio.disabled=requestActive || !r.include.checked;
+    r.radio.checked=r===first;
+  }
+  if(!rows.length) audioStatus('No audio tracks found. The output will be silent.');
+  else if(!chosen.length) audioStatus('No tracks selected. The output will be silent.',true);
+  else if(rows.every(r=>r.kind==='original')) audioStatus('Enhancements require a 48 kHz 5.1 track that starts at zero.');
+  else if(chosen.some(r=>r.kind==='original')) audioStatus('Originals are copied unchanged. The default track goes first in the final MKV.');
+  else audioStatus('Only enhanced tracks will be included. The default track goes first in the final MKV.');
+}
+function audioPreset(all){
+  if(!audioPlan) return;
+  const {rows,preferred}=audioPlan;
+  const dolby=rows.find(r=>r.kind==='surround' && r.source===preferred?.split(':')[1])
+    ||rows.find(r=>r.kind==='surround');
+  for(const r of rows){
+    r.include.checked=all || r.kind==='original';
+    r.radio.checked=all && dolby ? r===dolby : r.id===preferred;
+  }
+  syncAudio();
+}
+$('audioReset').onclick=()=>audioPreset(false);
+$('audioPreset').onclick=()=>audioPreset(true);
+function showAudio(source,data){
+  const items=document.createDocumentFragment();
+  const rows=data.tracks.map(track=>{
+    const [kind,index]=track.id.split(':');
+    const node=$('audioTrack').content.cloneNode(true);
+    const [include,radio]=node.querySelectorAll('input');
+    const details=[
+      kind==='original'?'Stream copy':'From original '+(Number(index)+1),
+      track.language && track.language!=='und' ? track.language.toUpperCase() : '',
+      kind==='surround'?'640 kbps':kind==='stereo'?'320 kbps target':track.title
+    ].filter(Boolean).join(' · ');
+    // Display source metadata as text, including any embedded track titles.
+    node.querySelector('b').textContent=track.label;
+    node.querySelector('small').textContent=details;
+    include.value=radio.value=track.id;
+    radio.setAttribute('aria-label','Set '+track.label+' as default · '+details);
+    include.onchange=radio.onchange=syncAudio;
+    items.append(node);
+    return {id:track.id,kind,source:index,include,radio};
+  });
+  audioPlan={source,rows,preferred:data.default,revision:data.revision};
+  $('audioRows').replaceChildren(items);
+  visible('audioTracks',rows.length);
+  visible('audioReset',rows.length);
+  visible('audioPreset',rows.some(r=>r.kind==='surround'));
+  audioPreset(false);
+}
+function checkAudio(delay=0){
+  resetAudio();
+  const source=$('jobSource').value;
+  if(!source) return;
+  if(!source.startsWith('/') || source.endsWith('/')){
+    audioStatus('Choose a video or enter its full server path to see available tracks.');
+    return;
+  }
+  if(!jobCode() || /[^\x21-\x7e]/.test(jobCode())){
+    audioStatus('Enter your dashboard code to inspect this video.',false,true);
+    return;
+  }
+  audioStatus('Checking audio tracks…');
+  audioTimer=setTimeout(()=>inspectAudio(source),delay);
+}
+async function inspectAudio(source){
+  const code=jobCode();
+  const ctl=audioQuery=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),30000);
+  const current=()=>audioQuery===ctl && jobsSheet.open && $('jobSource').value===source && jobCode()===code;
+  try {
+    const res=await postJob({action:'inspect',source},code,ctl.signal);
+    if(!current()) return;
+    if(res.status===401){
+      if(!jobLocal) clearJobCode();
+      audioStatus(jobLocal?'Access denied. Refresh and try again.':'The dashboard code was rejected. Enter it again.',true,true);
+      return;
+    }
+    const data=await res.json();
+    if(!current()) return;
+    if(!res.ok || !data.ok || !Array.isArray(data.tracks)){
+      audioStatus(data.message||'Could not read audio tracks. Check the source path.',true,true);
+      return;
+    }
+    showAudio(source,data);
+  }catch{
+    if(current()) audioStatus('Could not check the tracks. Check the connection and try again.',true,true);
+  }finally{
+    clearTimeout(timer);
+    if(audioQuery===ctl) audioQuery=null;
+  }
+}
+$('audioRetry').onclick=()=>{jobError();if(!jobCode()) $('jobCode').focus();checkAudio();};
+// Wait for a complete credential so partial keystrokes cannot exhaust the LAN rate limit.
+$('jobCode').oninput=()=>{if($('jobSource').value) resetAudio();};
+$('jobCode').onchange=()=>checkAudio();
+$('jobCode').onkeydown=e=>{if(e.key==='Enter') $('jobSource').focus();};
 function setJobBusy(busy,adding){
   requestActive=busy;
   for (const dialog of [jobsSheet,picker]) {
@@ -1418,6 +1597,8 @@ function setJobBusy(busy,adding){
   if(!busy) {
     $('pickerUp').disabled=!directoryView?.path;
     $('chooseDirectory').disabled=!directoryView?.path;
+    $('addJob').disabled=audioPlan?.source!==$('jobSource').value;
+    for(const row of audioPlan?.rows||[]) row.radio.disabled=!row.include.checked;
   }
   text('addJob',busy&&adding?'Adding…':'Add to queue');
 }
@@ -1427,7 +1608,7 @@ function pickerError(msg=''){
 async function jobRequest(body) {
   if(requestActive) return;
   const saved=jobLocal?'':readCode();
-  const code=jobLocal?'local':saved||$('jobCode').value.trim();
+  const code=jobCode();
   if(!code || /[^\x21-\x7e]/.test(code)) {
     if(picker.open) picker.close();
     jobError('Enter the private dashboard code to continue.','jobCode');return;
@@ -1438,9 +1619,7 @@ async function jobRequest(body) {
   const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),adding?90000:20000);
   const report=msg=>picker.open?pickerError(msg):jobError(msg);
   try{
-    const res=await fetch('/api/jobs',{mode:'same-origin',method:'POST',redirect:'error',cache:'no-store',credentials:'same-origin',
-      headers:{'Content-Type':'application/json','X-Clear-View-Control':code},
-      signal:ctl.signal,body:JSON.stringify(body)});
+    const res=await postJob(body,code,ctl.signal);
     if(res.status===401){
       if(picker.open) picker.close();
       if(!jobLocal) clearJobCode();
@@ -1448,7 +1627,10 @@ async function jobRequest(body) {
       return;
     }
     const data=await res.json();
-    if(!res.ok || data.ok!==true) {report(data.message || 'The server could not complete the request.');return;}
+    if(!res.ok || data.ok!==true) {
+      if(adding) visible('audioRetry',true);
+      report(data.message || 'The server could not complete the request.');return;
+    }
     if(keep) {
       try {sessionStorage.setItem(codeKey,code);$('jobCode').value='';}
       catch {feedback('The browser could not save the dashboard code.');}
@@ -1465,7 +1647,7 @@ function usePath(field,value){
   $(field).value=value;
   picker.close();
   $(field).focus();$(field).setSelectionRange(value.length,value.length);
-  if(field==='jobSource') suggestName();
+  if(field==='jobSource') {suggestName();checkAudio();}
 }
 function showEntries(){
   if(!directoryView) return;
@@ -1529,13 +1711,29 @@ $('addJob').onclick=async()=>{
   if(filename&&!filename.includes('.')) {filename+='.mkv';$('jobFilename').value=filename;}
   if(!/^.+\.mkv$/i.test(filename)||/[\\/\x00-\x1f]/.test(filename)) return jobError('Use a filename ending in .mkv without a folder path.','jobFilename');
   if(directory.replace(/\/+$/,'')+'/'+filename===source) return jobError('Choose a different name or folder to protect the source.','jobFilename');
-  const result=await jobRequest({action:'add',source,directory,filename});
+  if(!audioPlan || audioPlan.source!==source) {checkAudio();return;}
+  const {rows,revision}=audioPlan;
+  const audio={include:rows.filter(r=>r.include.checked).map(r=>r.id),default:rows.find(r=>r.radio.checked)?.id??null};
+  const result=await jobRequest({action:'add',source,directory,filename,audio,revision});
   if(result) {
     jobsSheet.close();feedback(result.message||'Video added to the queue.');refresh();
   }
 };
+function audioSummary(plan){
+  if(!Array.isArray(plan?.include)) return '';
+  if(!plan.include.length) return 'No audio';
+  if(typeof plan.default!=='string') return '';
+  const [kind,index]=plan.default.split(':');
+  const source=Number(index)+1;
+  const track=kind==='surround'?'Dolby Digital 5.1 from original '+source:
+    kind==='stereo'?'AAC stereo from original '+source:'Original '+source;
+  return num(plan.include.length)+(plan.include.length===1?' audio track':' audio tracks')+' · '+track+' (default)';
+}
 function showJobs(d){
-  const jobs=Array.isArray(d.jobs)?d.jobs.filter(job=>job.id!==d.job_id):[];
+  const list=Array.isArray(d.jobs)?d.jobs:[];
+  const current=audioSummary(list.find(job=>job.id===d.job_id)?.audio);
+  text('jobAudio',current);visible('jobAudio',current);
+  const jobs=list.filter(job=>job.id!==d.job_id);
   visible('jobList',jobs.length);
   if(!jobs.length){$('jobRows').replaceChildren();return;}
   const waiting=jobs.filter(j=>j.state==='queued').length;
@@ -1546,7 +1744,7 @@ function showJobs(d){
   for(const j of [...jobs.filter(x=>x.state!=='finished'),...jobs.filter(x=>x.state==='finished')]){
     const row=$('jobRow').content.cloneNode(true);
     row.querySelector('b').textContent=j.name;
-    row.querySelector('p').textContent=[j.output,j.message].filter(Boolean).join(' · ');
+    row.querySelector('p').textContent=[j.output,audioSummary(j.audio),j.message].filter(Boolean).join(' · ');
     badge(row.querySelector('.badge'),j.state);
     rows.append(row);
   }
