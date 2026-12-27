@@ -15,6 +15,7 @@ for crate in verifier engine; do
 done
 python3 -B -m unittest discover -s tests
 python3 -B gpu/test_worker.py
+python3 -B motion/test_motion.py -v
 python3 -B tests/smoke.py
 python3 -B tests/audio_smoke.py
 ```
@@ -22,6 +23,10 @@ python3 -B tests/audio_smoke.py
 The smoke test creates an isolated server, temporary media with silent audio and a caption, and a 4K render. It checks both the API and the actual file. The audio smoke test uses generated channels to check default selection, bass response, timing, original packet preservation and silent output. Use synthetic test sources for audio changes.
 
 Run the player regression tests with `node --test tests/player.test.mjs` on Node.js 18 or newer. They use built-in modules only. For UI changes, test narrow and large screens, keyboard navigation, the local form, rejected remote authentication and a successful job. Verify that the selected frame and playing segment stay pinned when new progress arrives.
+
+## Interpolation changes
+
+The CPU suite exercises the scheduler, joining odd-length segments, verifying audio and subtitle packets, and independent dashboard authorization. The helper tests compile the C++ cadence code with a C++17 compiler and simulate Vulkan device enumeration. Neither suite needs RIFE weights or GPU access. For a hardware check, follow the [motion guide](docs/motion.md) with a separate state directory and two distinct output names. Record elapsed wall time and verified input and output frame counts separately. Inspect a cut, an occlusion and a moving object across a checkpoint boundary.
 
 ## Changes to rendering
 

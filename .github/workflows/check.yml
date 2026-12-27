@@ -29,6 +29,8 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests
           python3 -B -m unittest discover -s gpu -p test_worker.py
+      - name: Check RIFE cadence, cut handling and Vulkan device selection on CPU
+        run: python3 -B motion/test_motion.py -v
       - name: Test browser playback fallback
         run: node --test tests/player.test.mjs
       - name: Exercise the CPU demo end to end

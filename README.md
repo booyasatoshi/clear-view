@@ -3,9 +3,11 @@
 </p>
 <h1 align="center">Clear View</h1>
 <p align="center"><strong>Turn a 1080p film or episode into a 4K HEVC movie on your own Linux workstation.</strong></p>
-<p align="center"><a href="#battlestar-galactica-face-comparisons">Face comparisons</a> · <a href="#quick-start">Quick start</a> · <a href="#choose-audio-tracks">Audio</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#performance">Performance</a> · <a href="#how-the-rust-queue-verifies-and-resumes-a-render">Rust</a> · <a href="#how-the-gpu-worker-processes-a-shot">GPU internals</a></p>
+<p align="center"><a href="#battlestar-galactica-face-comparisons">Face comparisons</a> · <a href="#quick-start">Quick start</a> · <a href="#choose-audio-tracks">Audio</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#dual-gpu-frame-interpolation">59.94 fps</a> · <a href="#reading-the-interpolation-dashboard">Motion dashboard</a> · <a href="#performance">Performance</a> · <a href="#how-the-rust-queue-verifies-and-resumes-a-render">Rust</a> · <a href="#how-the-gpu-worker-processes-a-shot">GPU internals</a></p>
 
 Clear View is an open-source application for **upscaling long videos with AI**. It runs [FlashVSR+ Turbo](https://github.com/OpenImagingLab/FlashVSR_Plus) on a local NVIDIA GPU. The model uses neighboring frames to reconstruct detail as people and objects move. You get a 3840 × 2160 Matroska file at the original frame rate, with your choice of audio tracks, compatible subtitles, attachments and chapters.
+
+For smoother playback, [add a second 4K master at 59.94 fps](#dual-gpu-frame-interpolation). One or two additional GPUs can generate intermediate frames as soon as the upscaler verifies a segment. You can keep both versions and decide which motion you prefer on your display.
 
 The project started with the two parts of *Battlestar Galactica*’s 2003 miniseries. A familiar face makes a good test. Can you see more detail around the eyes? Does that detail still look like the same person when they turn their head? And if a single episode ties up a GPU for two days, how soon can you decide whether the result is worth it?
 
@@ -52,7 +54,7 @@ The cropped frames from *Battlestar Galactica* (2003) appear here for technical 
 
 Choose a file on the server, set an output folder and filename, and watch the queue from a desktop or phone. The browser uses plain HTML, CSS and JavaScript. Python handles the local server and PyTorch inference, Triton accelerates the GPU calculations, Rust manages checkpoints, and FFmpeg decodes and assembles the movie.
 
-**Project status** — experimental Linux software tuned for an RTX 3090 with 24 GiB of VRAM. Try a short clip with both dialogue and movement before committing to a long render. The [CPU demo](#quick-start) lets you exercise the full dashboard without installing the AI model.
+**Project status** — experimental Linux software tuned for an RTX 3090 with 24 GiB of VRAM. Try a short clip with both dialogue and movement before committing to a long render. The [CPU demo](#quick-start) exercises queueing, playback and controls without installing the AI model. The optional [interpolation panel](#reading-the-interpolation-dashboard) appears when you configure the separate motion worker.
 
 ## Quick start
 
@@ -186,7 +188,7 @@ Replace `0` with the physical index from `nvidia-smi` or a full GPU UUID. Before
 
 - Use trusted local MKV, MP4, MOV, M4V or WebM files. The first video stream must start at zero, be progressive SDR with square pixels, no rotation, and limited-range BT.709. Missing color tags are treated as BT.709. HDR, tone mapping, variable frame rates and interlaced material are outside this profile.
 - FlashVSR+ takes 1920 × 1080. The CPU demo also takes smaller even 16:9 sizes and supports inputs up to 3840 × 2160. Both produce 3840 × 2160. Accepted rates are `24000/1001`, 24, 25, `30000/1001`, 30, 50, `60000/1001` and 60 fps. A CPU scan checks presentation times against that cadence within 2 ms and records likely cuts from a 320 × 180 analysis stream.
-- The first video is replaced. Clear View copies the selected original audio, subtitles and attachments when Matroska supports them, and encodes any [requested enhancements](#choose-audio-tracks). MOV text subtitles are converted to SubRip, which can lose styling. Additional video tracks and data streams are omitted. Conversion or verification failures stop publication. Only the final MKV includes sound.
+- The first video is replaced. Clear View copies the selected original audio, subtitles and attachments when Matroska supports them, and encodes any [requested enhancements](#choose-audio-tracks). MOV text subtitles are converted to SubRip, which can lose styling. Additional video tracks and data streams are omitted. Conversion or verification failures stop publication. The original and interpolated MKVs include your selected audio. Checkpoint videos are silent.
 
 ## Monitoring and control
 
@@ -207,6 +209,100 @@ The default listener is loopback. To add a trusted private subnet, append `--lan
 [The monitor](web/media.py) reads contiguous receipt pairs, caches unchanged records by file identity and refreshes status at most once every two seconds. It calculates speed from verified frames divided by their processing time. Warm-up segments are excluded from the main forecast where possible. The ETA excludes future jobs and final assembly. Percent complete reflects verified frames, so a long inference step can leave that number unchanged.
 
 Frame URLs are short-lived grants for advertised timestamps. A single CPU decoder feeds bounded JPEG and PNG caches. [Playback](web/segments.py) reopens the receipt and segment with no-follow descriptors, verifies their identities and serves HTTP ranges with `sendfile`. A compatibility request can create one temporary H.264 MP4 in anonymous memory. It is capped at 256 MiB and checked for duration, format and frame count. Preview generation does not run a second inference job.
+
+## Dual-GPU frame interpolation
+
+**Keep the original 4K motion and make a smoother second copy.** The optional [interpolation worker](motion_worker.py) reads completed 4K segments while FlashVSR+ continues upscaling. You can start it midway through an episode. The first MKV keeps the original 23.976 fps timing. A separate 59.94 fps MKV plays for the same length of time and carries the same soundtrack and subtitles.
+
+### Which GPU does what?
+
+The dual-GPU setup refers to **two interpolation cards**. Our reference workstation uses three GPUs in total. One GPU runs the upscale, and the two others share the work of generating intermediate frames. With only two GPUs in the machine, assign one to each stage.
+
+```text
+1080p, 23.976 fps
+        │
+        ▼
+ RTX 3090 · FlashVSR+ ──► Rust verifies 4K segments ──► 23.976 fps 4K MKV
+                                 │                            │
+                       read verified ranges                   │
+                       ┌─────────┴─────────┐                  │
+                       ▼                   ▼                  │
+              GTX 1070 · RIFE     GTX 1070 · RIFE             │
+                       └─────────┬─────────┘            audio, subtitles,
+                                 ▼                     chapters, attachments
+                      x265 encode and verify                  │
+                                 └──────────► assemble ◄──────┘
+                                                 │
+                                                 ▼
+                                          59.94 fps 4K MKV
+```
+
+1. **Read verified work.** The Rust queue publishes each 4K segment with a receipt recording the source range, size and SHA-256 digest. The motion worker validates its inputs before decoding. A segment still being written stays out of the queue.
+2. **Split the work.** Each available GPU takes a different range of up to 120 source frames. The first card to finish takes the next available range. Both can work on the same episode, and a faster card can finish more ranges. The scheduler matches each configured GPU UUID to its Vulkan device index, which matters when the cards have identical names.
+3. **Generate frames.** [RIFE 4.26](motion/README.md) runs on the selected GPUs at 3840 × 2160 through ncnn and Vulkan. FFmpeg decodes and encodes on the CPU. The helper rejects CPU inference fallback. Adding a card also increases CPU and memory bandwidth demand.
+4. **Verify and resume.** Each range gets a full decode, a presentation timestamp check and a checksum. The worker publishes the video and receipt together. Completed ranges can arrive out of order. On restart it checks saved work and schedules only missing ranges.
+5. **Assemble in timeline order.** Once the original MKV is verified, the [finalizer](motion_mux.py) copies the selected audio tracks, default flags, subtitles, attachments and chapters. It verifies timestamps and packet contents before publishing under a new filename. Keep the original MKV and both sets of checkpoints until both files are ready.
+
+### Where the extra frames come from
+
+The conversion from `24000/1001` to `60000/1001` fps is exactly 2.5×. For example, 120 source frame intervals span 5.005 seconds and produce 300 output frames. In a continuous moving shot, 60 output timestamps coincide with a source frame. RIFE estimates the other 240 images from adjacent frames. Starting at frame zero, the first interval contributes samples at 0%, 40% and 80% of its duration. The next contributes samples at 20% and 60%. This pattern repeats every two intervals.
+
+Clear View uses the **absolute source frame number** across the whole episode. A range starting at frame `i` begins at output index `ceil(5 × i / 2)`. For example, the first 93 input intervals produce 233 frames. The next GPU starts at output index 233 and keeps the fractional timing. Inside a shot, the worker waits for the first verified frame of the next segment so it can interpolate across the join. At a detected cut it holds the outgoing image until the new shot begins. At the end of the movie it holds the final image.
+
+**Quality tradeoffs.** The second encode uses HEVC Main 10, x265 `fast`, CRF 14. Original samples at matching timestamps stay in the higher-precision RGB path until encoding. RIFE processes 8-bit RGB and its predictions are expanded for the 10-bit encode. Fine grain can soften, and quick occlusions or flashes can expose motion errors. Compare a face turning, someone crossing the camera and a fast pan with TV motion smoothing disabled. Keep the original-cadence version for comparison.
+
+### Start interpolation
+
+This worker currently accepts **Clear View FlashVSR+ checkpoints at 3840 × 2160, 23.976 fps, progressive BT.709 HEVC Main 10**. The CPU demo produces 8-bit footage. A standalone movie file lacks the source receipts and cut list required by this worker.
+
+1. Follow the [helper build instructions](motion/README.md#build-on-linux) using the extracted Video2X 6.4.0 release. List the GPUs with `nvidia-smi --query-gpu=index,name,uuid,memory.free --format=csv`. Choose one or more interpolation UUIDs and leave the upscale GPU out of that list.
+2. Set `CLEAR_VIEW_MOTION_STATE` in the dashboard's environment **before launching Clear View**. Use a dedicated private directory outside the main job state and media roots. Keep the same path in your motion configuration.
+3. Queue the original upscale. After its scan, use the [configuration example](docs/motion.md#prerequisites-and-setup) to identify the checkpoint folder, cuts file and output filename for each part. Start the worker in a separate terminal with the same Vulkan driver environment used for the build checks.
+
+```bash
+# Dashboard terminal, before running the FlashVSR+ launch command above
+export CLEAR_VIEW_MOTION_STATE="$HOME/.local/state/clear-view-motion"
+mkdir -p -m 700 "$CLEAR_VIEW_MOTION_STATE"
+
+# Worker terminal, from the repository root after filling in the configuration
+nice -n 12 python3 -B motion_worker.py "$HOME/.config/clear-view/motion.json"
+```
+
+The dashboard monitors a separately launched worker. Selecting **New upscale** creates the original render. List each job you want to interpolate in the motion configuration. The two processes can start at different times.
+
+### Reading the interpolation dashboard
+
+[![Clear View showing a completed first part and two GTX 1070s working on different ranges of Part 2](docs/images/interpolation.png)](docs/images/interpolation.png)
+
+The screenshot uses illustrative job names and readings. Open [Frame interpolation](http://127.0.0.1:17860/#motion) on the workstation, or append `/#motion` to the dashboard address on your trusted LAN.
+
+| Display or control | What it tells you |
+| --- | --- |
+| **Verified** | The share of all configured source intervals with verified interpolation output. A progress bar can stay still while a GPU works or a checkpoint is being checked. |
+| **Source frames pending** | Verified upscale frames that still need interpolation. Future frames the upscaler has yet to produce are excluded. A shrinking count means interpolation is catching up. |
+| **Source fps** | How many source intervals the active cards process per second. Compare this with the upscale rate to see which stage sets the pace. The finished movie plays at 59.94 fps. |
+| **Part rows** | Each part's verified output frame count, expected total, filename and estimated finish. **Waiting for 4K** means the worker needs verified upstream footage. |
+| **GPU rows** | Each card's current range, progress, speed, utilization, VRAM and temperature. Utilization and memory readings cover the entire card, including other applications. |
+| **No update** | The active worker has gone more than three minutes without reporting. The dashboard keeps the last readings and disables interpolation controls until a fresh report arrives. |
+| **Pause interpolation** | Finish the current ranges and release the interpolation GPUs. You can cancel a pending pause. Wait for **Paused** before reusing those GPUs. The upscale continues. |
+| **Resume interpolation** | Continue from verified ranges. Remote actions use the same private control code as the rest of the dashboard. |
+
+**Pause processing** controls the original upscale. Interpolation can keep working through its backlog while the upscale is paused. **Play latest 4K** still plays a silent segment from the original upscale. To judge the interpolated result with all audio tracks, open the second MKV once its part says **File ready**.
+
+### Measured throughput and completion time
+
+During a 12-hour run on Ubuntu 24.04 with NVIDIA driver 560.28.03 and FFmpeg 6.1.1, we counted only checkpoints that finished verification within the window. The interpolators began with a backlog of 4K footage. One GTX 1070 shared its GPU with another workload.
+
+| Stage | Verified source frames in 12 hours | Source frames per second |
+| --- | ---: | ---: |
+| RTX 3090 upscale | 32,616 | 0.755 |
+| GTX 1070 A interpolation | 30,718 | 0.711 |
+| GTX 1070 B interpolation | 41,269 | 0.955 |
+| **Both interpolation cards** | **71,987** | **1.666** |
+
+The two cards produced **179,968 verified output frames across 647 checkpoints**. In the same window the backlog fell by 39,371 source frames. To estimate catch-up time, divide the pending source frames by the difference between the two stages' rates. At these measured rates, a 10,000-frame backlog takes about three hours to clear. Once caught up, the interpolation cards can idle until the next verified 4K frames arrive.
+
+The dashboard estimates completion from recent processing rates and remaining work in both stages. The stages overlap, so adding their runtimes would overestimate the wait. Allow extra time for final assembly and verification. Scene complexity, shared workloads, disk space and paused jobs can change the estimate.
 
 ## Performance
 
@@ -328,6 +424,8 @@ python -B gpu/offline.py
 | Output never appears | The final MKV is linked into place after muxing and verification. Check free space and hard-link support in the destination folder. A conflicting file blocks publication. |
 | Only original audio appears | Check for a 48 kHz 5.1 stream that starts at zero. The bundled Orbit video has no audio. |
 | The wrong track plays first | Inspect the default flag with FFprobe and check the player’s preferred language and saved track. |
+| Interpolation panel missing | Set `CLEAR_VIEW_MOTION_STATE` in the environment of the dashboard process and open `/#motion`. Use the same absolute state path in the worker configuration. |
+| Interpolation is waiting | Check for the next verified 4K segment, available disk space and GPU headroom. A card waits before starting another range at 80 °C or higher or with less than 4,352 MiB free. |
 | Dashboard stopped | Start it again with the same state directory, roots, profile and device. A previous engine may still hold the dashboard lock until it exits. Keep both source and checkpoints in place. |
 
 The default state directory is `~/.local/state/clear-view`. Each `jobs/<id>/` includes the private request, queue state, worker log and, after preparation, the source fingerprint, cut list and segment files. Source paths remain in these local records. Keep the state directory private and outside the media roots. Each state directory permits one dashboard worker. Do not run two state directories on the same GPU concurrently.

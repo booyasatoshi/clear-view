@@ -340,6 +340,32 @@ class AccessTests(unittest.TestCase):
         self.assertTrue(handler.close_connection)
         return reply
 
+    def test_separate_motion_controls_require_auth_and_do_not_touch_renderer(self):
+        root = self.secret.parent
+        (root / "status.json").write_text('{"phase":"running"}')
+        pause = root / "pause"
+
+        def motion_request(action):
+            return self.handler({"action": action}, "/api/motion", remote=True)
+
+        with patch.dict("os.environ", {"CLEAR_VIEW_MOTION_STATE": str(root)}):
+            wrong = motion_request("pause")
+            wrong.headers.replace_header("X-Clear-View-Control", "local")
+            self.post(wrong, 401)
+            foreign = motion_request("pause")
+            foreign.headers.replace_header("Origin", "http://foreign.invalid")
+            self.post(foreign, 403)
+            self.post(motion_request("scene"), 400)
+            self.post(self.handler({"action": "pause", "job": "legacy"}, "/api/motion"), 400)
+            self.assertFalse(pause.exists())
+            self.post(motion_request("pause"), 200)
+            self.assertTrue(pause.is_file())
+            self.post(motion_request("pause"), 409)
+            self.post(self.handler({"action": "resume"}, "/api/motion"), 200)
+            self.assertFalse(pause.exists())
+        self.manager.request.assert_not_called()
+        self.manager.act.assert_not_called()
+
     def test_rejects_shared_and_malformed_secret_files(self):
         self.secret.chmod(0o644)
         with self.assertRaises(ValueError):

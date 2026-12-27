@@ -14,6 +14,13 @@ Triton and FFmpeg are separate installations. Their respective terms apply.
 The Orbit demo, Clear View mark and dashboard screenshots are part of this
 distribution.
 
+The optional motion helper links a separately installed copy of
+rife-ncnn-vulkan from Video2X and loads the RIFE 4.26 model at runtime.
+This repository does not distribute the Video2X binaries, the ncnn or
+RIFE libraries, or the model weights. Their respective terms apply.
+https://github.com/k4yt3x/video2x
+https://github.com/nihui/rife-ncnn-vulkan
+
 The Battlestar Galactica (2003 miniseries) comparison crops in
 docs/images/bsg-*.png are included for technical analysis and commentary.
 They remain the property of their respective rights holders and are
