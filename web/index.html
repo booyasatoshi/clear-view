@@ -1116,7 +1116,7 @@ function preview(which,frame,rate){
 // Opened clips stay pinned to their original URLs until the viewer opts to switch.
 const player=$('player'), video=$('clipVideo');
 let latestClip=null, playingClip=null, clipVersion=0, compatTimer, compatRequest;
-let clipMode='original', compatSince=0, retryMode='original';
+let clipMode='auto', compatSince=0;
 function sameOriginPath(path) {
   try {
     const u=new URL(path,location.href);
@@ -1136,85 +1136,102 @@ function playbackMessage(msg,error=false,retry=false){
   visible('retryClip',retry);
 }
 function stopVideo(){
-  ++clipVersion;
+  ++clipVersion; compatSince=0;
   clearTimeout(compatTimer); compatRequest?.abort(); compatRequest=null;
   video.onerror=video.onloadedmetadata=video.onplaying=null;
   video.pause(); video.removeAttribute('src'); video.load();
 }
 function clipFailure(error,retry=true) {
-  retryMode=clipMode;
+  compatSince=0;
   playbackMessage(error,true,retry);
-  if(clipMode==='compat') {
-    text('compatClip','Play H.264 copy');
-    clipMode='original';
-  }
 }
-function playMedia(c,version,compat) {
-  if(!player.open || version!==clipVersion) return;
-  const description=(compat?'4K H.264 playback copy · 8-bit':c.demo?'4K HEVC original · 8-bit':'4K HEVC original · 10-bit')+' · No audio';
-  const hint=compat?'Browser playback failed. Download the original to watch locally.':'HEVC playback failed. Try the H.264 copy or download the original.';
-  video.onerror=()=>{
-    if(version===clipVersion && video.error) clipFailure(hint);
-  };
-  video.onloadedmetadata=()=>{
-    if(version===clipVersion) playbackMessage(description);
-  };
-  video.onplaying=()=>{
-    if(version===clipVersion) playbackMessage(description);
-  };
-  video.loop=$('loopClip').checked;
-  video.src=compat?c.compat_url:c.url;
-  playbackMessage('Opening '+(compat?'H.264 copy':'HEVC original')+'…');
-  video.play().catch(err=>{
-    if(version!==clipVersion || err.name==='AbortError') return;
-    if(err.name==='NotAllowedError') playbackMessage(description+'. Press Play to begin.');
-    else clipFailure(hint);
-  });
-}
-async function checkCompat(c,version) {
-  if(version!==clipVersion || !player.open || document.hidden || compatRequest) return;
-  const check=new AbortController();
-  compatRequest=check;
+async function clipHead(url) {
+  const check=compatRequest=new AbortController();
   const timeout=setTimeout(()=>check.abort(),12000);
   try {
-    const r=await fetch(c.compat_url,{method:'HEAD',mode:'same-origin',redirect:'error',cache:'no-store',signal:check.signal});
-    if(version!==clipVersion || document.hidden) return;
-    if(r.status===200) {
-      clipMode='compat';
-      text('compatClip','Play HEVC original');
-      playMedia(c,version,true);
-    } else if(r.status===202 && Date.now()-compatSince<180000) {
-      playbackMessage('Preparing a 4K H.264 copy. This may take a couple of minutes…');
-      compatTimer=setTimeout(()=>checkCompat(c,version),2000);
-    } else if(r.status===404) {
-      clipFailure('This clip expired. Open the latest verified clip.',false);
-    } else if(r.status===503) {
-      clipFailure('The playback encoder is busy or waiting for memory. Try again shortly.');
-    } else if(r.status===202) {
-      clipFailure('The copy is still processing. Retry to check again.');
-    } else {
-      clipFailure('Could not create the H.264 copy. Retry or download the original.');
-    }
+    const r=await fetch(url,{method:'HEAD',mode:'same-origin',redirect:'error',cache:'no-store',signal:check.signal});
+    return r.status;
   } catch {
-    if(version===clipVersion && !document.hidden) clipFailure('Could not check the H.264 copy. Try again.');
+    return 0;
   } finally {
     clearTimeout(timeout);
     if(compatRequest===check) compatRequest=null;
   }
 }
-function loadVideo(compat=false) {
+function playMedia(c,version,compat) {
+  if(!player.open || version!==clipVersion) return;
+  const description=(compat?'4K H.264 playback copy · 8-bit':c.demo?'4K HEVC original · 8-bit':'4K HEVC original · 10-bit')+' · No audio';
+  // A failed load can fire both an error event and a rejected play() promise.
+  let failed=false;
+  const current=()=>player.open && version===clipVersion && !failed;
+  async function fail(code) {
+    if(!current() || code===1) return;
+    failed=true;
+    if(compat) {
+      clipFailure('The 4K H.264 copy could not play. Retry or download the original.');
+      return;
+    }
+    // HTTP errors can also surface as MEDIA_ERR_SRC_NOT_SUPPORTED. Check the
+    // pinned original first so an expired grant never starts an encoder.
+    playbackMessage('Checking the original clip…');
+    const status=await clipHead(c.url);
+    if(!player.open || version!==clipVersion) return;
+    if(status===404) clipFailure('This clip expired. Open the latest verified clip.',false);
+    else if(status===503) clipFailure('The clip server is busy. Try again shortly.');
+    else if(status!==200 || code===2) clipFailure('Could not load the original clip. Check your connection and retry.');
+    else if(clipMode==='auto' && c.compat_url && (code===3 || code===4)) loadVideo('compat');
+    else clipFailure(c.compat_url?'HEVC playback failed. Try the H.264 copy or download the original.':'HEVC playback failed. Download the original to watch locally.');
+  }
+  video.onerror=()=>{if(video.error) fail(video.error.code);};
+  video.onloadedmetadata=video.onplaying=()=>{
+    if(current()) playbackMessage(description);
+  };
+  video.loop=$('loopClip').checked;
+  video.src=compat?c.compat_url:c.url;
+  playbackMessage('Opening '+(compat?'H.264 copy':'HEVC original')+'…');
+  video.play().catch(err=>{
+    if(!current() || err.name==='AbortError') return;
+    if(err.name==='NotAllowedError') playbackMessage(description+'. Press Play to begin.');
+    else fail(video.error?.code ?? (err.name==='NotSupportedError'?4:0));
+  });
+}
+async function checkCompat(c,version) {
+  if(version!==clipVersion || !player.open || document.hidden || compatRequest) return;
+  const status=await clipHead(c.compat_url);
+  if(version!==clipVersion || !player.open || document.hidden) return;
+  if(status===200) {
+    compatSince=0;
+    playMedia(c,version,true);
+  } else if(status===202 && Date.now()-compatSince<180000) {
+    const seconds=Math.floor((Date.now()-compatSince)/1000);
+    playbackMessage('Preparing 4K H.264 for this browser · '+seconds+' s elapsed. Playback will start automatically.');
+    compatTimer=setTimeout(()=>checkCompat(c,version),2000);
+  } else if(status===404) {
+    clipFailure('This clip expired. Open the latest verified clip.',false);
+  } else if(status===503) {
+    clipFailure('The playback encoder is busy or waiting for memory. Try again shortly.');
+  } else if(status===202) {
+    clipFailure('The copy is still processing. Retry to check again.');
+  } else if(!status) {
+    clipFailure('Could not check the H.264 copy. Try again.');
+  } else {
+    clipFailure('Could not create the H.264 copy. Retry or download the original.');
+  }
+}
+function loadVideo(mode='auto') {
   const c=playingClip;
   if(!c || !player.open) return;
   stopVideo();
-  clipMode=compat?'compat':'original';
-  if(!compat) {
-    text('compatClip','Play H.264 copy');
-    playMedia(c,clipVersion,false);
-  } else {
-    text('compatClip','Play HEVC original');
+  clipMode=mode;
+  const compat=mode==='compat';
+  text('compatClip',compat?'Play HEVC original':'Play H.264 copy');
+  $('compatClip').title=compat?'Try the verified HEVC original in this browser.':'Prepare a 4K H.264 copy for this browser. The verified render stays untouched.';
+  if(compat) {
     compatSince=Date.now();
     playbackMessage('Checking for a 4K H.264 playback copy…');
     checkCompat(c,clipVersion);
+  } else {
+    playMedia(c,clipVersion,false);
   }
 }
 function openClip() {
@@ -1232,8 +1249,8 @@ function openClip() {
 }
 $('playLatest').onclick=$('switchClip').onclick=openClip;
 $('loopClip').onchange=()=>{video.loop=$('loopClip').checked;};
-$('compatClip').onclick=()=>loadVideo(clipMode!=='compat');
-$('retryClip').onclick=()=>loadVideo(retryMode==='compat');
+$('compatClip').onclick=()=>loadVideo(clipMode==='compat'?'original':'compat');
+$('retryClip').onclick=()=>loadVideo(clipMode);
 $('dismissPlayer').onclick=()=>player.close();
 player.onclose=()=>{
   stopVideo(); playingClip=null;
@@ -1247,7 +1264,7 @@ player.onclick=e=>{
 document.addEventListener('visibilitychange',()=>{
   if(!player.open) return;
   if(document.hidden) {video.pause();clearTimeout(compatTimer);}
-  else if(clipMode==='compat' && !video.getAttribute('src')) checkCompat(playingClip,clipVersion);
+  else if(compatSince) checkCompat(playingClip,clipVersion);
 });
 
 // Mutating requests are made only by the explicit confirmation button.

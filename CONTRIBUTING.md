@@ -21,7 +21,7 @@ python3 -B tests/audio_smoke.py
 
 The smoke test creates an isolated server, temporary media with silent audio and a caption, and a 4K render. It checks both the API and the actual file. The audio smoke test uses generated channels to check default selection, bass response, timing, original packet preservation and silent output. Use synthetic test sources for audio changes.
 
-For UI changes, test narrow and large screens, keyboard navigation, the local form, rejected remote authentication and a successful job. Verify that the selected frame and playing segment stay pinned when new progress arrives.
+Run the player regression tests with `node --test tests/player.test.mjs` on Node.js 18 or newer. They use built-in modules only. For UI changes, test narrow and large screens, keyboard navigation, the local form, rejected remote authentication and a successful job. Verify that the selected frame and playing segment stay pinned when new progress arrives.
 
 ## Changes to rendering
 

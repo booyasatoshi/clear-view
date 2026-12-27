@@ -190,7 +190,7 @@ Replace `0` with the physical index from `nvidia-smi` or a full GPU UUID. Before
 
 ## Monitoring and control
 
-**Compare frame** opens a wipe at the latest verified frame. The separate live input panel can be ahead of that output. **Inspect 1:1** requests lossless PNGs at source and output resolution. The default JPEG previews are for navigation. **Play latest 4K** pins a completed, silent HEVC segment. Use **Play H.264 copy** for browsers without HEVC decoding. This 8-bit preview adds a lossy conversion. Download the original segment to judge the encode.
+**Compare frame** opens a wipe at the latest verified frame. The separate live input panel can be ahead of that output. **Inspect 1:1** requests lossless PNGs at source and output resolution. The default JPEG previews are for navigation. **Play latest 4K** pins a completed, silent HEVC segment. If the browser reports that it cannot decode HEVC, the player checks that the original is still available and automatically tries a 4K H.264 copy once. You can also choose **Play H.264 copy** or **Play HEVC original** yourself. The H.264 preview is an 8-bit, lossy conversion. Use **Download original** to judge the verified HEVC encode.
 
 **Pause processing** lets the current work finish verification. Choose the scene option when motion continuity matters most. Wait for **Paused** before using the GPU for another task. **Resume** checks saved work and continues. Jobs are processed in order. A paused or failed job holds later work until resumed or resolved.
 
@@ -324,7 +324,7 @@ python -B gpu/offline.py
 | Picker is empty | Confirm the server user can read the directory, the video has a supported extension and the path contains no symbolic links. Remote browsing requires a control code. |
 | Job is preparing | The source digest and the full cadence and scene scan run before inference. A long clip can take several minutes to prepare. |
 | Waiting or retry requested | Check GPU availability, temperature, available RAM, shared memory and both filesystems. Read the local worker log, correct the cause, then use **Retry job**. |
-| Original clip will not play | Request the H.264 copy or download the HEVC checkpoint. H.264 compatibility encoding uses CPU and may take a few seconds. |
+| Original clip will not play | Keep the player open while the CPU prepares the H.264 preview. The first request can take a minute or more. If a clip expires, close the player and open the latest clip. Use **Download original** for a local HEVC player. |
 | Output never appears | The final MKV is linked into place after muxing and verification. Check free space and hard-link support in the destination folder. A conflicting file blocks publication. |
 | Only original audio appears | Check for a 48 kHz 5.1 stream that starts at zero. The bundled Orbit video has no audio. |
 | The wrong track plays first | Inspect the default flag with FFprobe and check the player’s preferred language and saved track. |
