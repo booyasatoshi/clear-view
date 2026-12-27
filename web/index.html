@@ -568,6 +568,40 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
 @media(max-width:355px) {
   #screen {display:none}
 }
+#motionLink {color:var(--blue);text-underline-offset:3px}
+#motion {margin-top:16px;scroll-margin-top:16px;overflow-wrap:anywhere}
+#motion .spread,#motion .cluster,#motion .part-title {flex-wrap:wrap}
+#motion .badge {white-space:normal}
+#motion .motionTitle {gap:8px 14px}
+#motionControl {font-size:13px;padding:8px 12px}
+#motionControl .ic {height:15px;width:15px}
+#motionControl[data-action=resume] {color:var(--green);border-color:#30594e}
+#motionCaption {margin-top:4px}
+#motionInfo {display:flex;flex-wrap:wrap;gap:8px 26px;margin:16px 0}
+#motionInfo strong {font-size:16px;color:var(--white);margin-right:6px}
+#motionInfo span {display:inline-block}
+#motionInfo strong.mint {color:var(--green)}
+#motionMessage {margin:12px 0;color:var(--blue)}
+#motionState:is([data-state=offline],[data-state=stale],[data-state=error]) {color:var(--amber)}
+#motionParts,#motionDevices {display:grid;gap:16px;align-content:start;min-width:0}
+#motionParts>div,#motionDevices>div {min-width:0}
+#motionGrid {padding-top:16px;margin-top:15px;border-top:1px solid var(--line);gap:26px}
+#motionDevices {border-left:1px solid var(--line);padding-left:24px}
+#motionDevices .bar {height:5px}
+#motionDevices .bar span {background:var(--blue)}
+#motionDevices .part-title b,#motionDevices .part-title .rate {font-size:14px}
+#motion .breakdown {margin-top:6px}
+#motion .filename {font-size:12px;margin-top:4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+@media(max-width:880px){
+  #motionDevices {border-left:0;padding:15px 0 0;border-top:1px solid var(--line)}
+  #motionGrid {gap:16px}
+  #motionInfo {gap:6px 18px}
+}
+@media(max-width:500px){
+  #motion .part-title {gap:6px}
+  #motion .part-title b,#motion .part-title .rate {font-size:14px}
+  #motionInfo strong {font-size:14px}
+}
 </style>
 </head>
 <body>
@@ -683,6 +717,7 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
       <div class="specs">
         <span id="resolution"></span>
         <span id="cadence" title="Source and output frame rate" hidden></span><span id="format"></span>
+        <a href="#motion" id="motionLink" hidden>59.94 fps</a>
       </div>
     </div>
     <div class="cluster frameActions">
@@ -768,6 +803,26 @@ button#newUpscale:hover:not(:disabled),button.btn.primary:hover:not(:disabled) {
       </section>
     </div>
   </div>
+  <section class="panel" id="motion" aria-labelledby="motionTitle" hidden>
+    <div class="spread motionTitle">
+      <div>
+        <div class="cluster">
+          <h2 class="cluster" id="motionTitle"><svg class="ic"><use href="#activity"/></svg>Frame interpolation</h2>
+          <span class="badge" id="motionState" role="status"></span>
+        </div>
+        <p class="sub" id="motionCaption">RIFE 4.26 · 4K at 59.94 fps · The 23.976 fps master is kept separately.</p>
+      </div>
+      <button class="btn" id="motionControl" hidden disabled>
+        <svg class="ic"><use id="motionIcon" href="#pauseIcon"/></svg><span id="motionAction"></span>
+      </button>
+    </div>
+    <div class="sub" id="motionInfo"></div>
+    <p class="sub" id="motionMessage" hidden></p>
+    <div class="details" id="motionGrid">
+      <div id="motionParts"></div>
+      <div id="motionDevices"></div>
+    </div>
+  </section>
   <section class="panel" id="jobList" aria-labelledby="listHeading" hidden>
     <div class="spread"><h2 class="cluster"><svg class="ic"><use href="#queue"/></svg><span id="listHeading">Queue</span></h2><span id="listSummary" class="sub"></span></div>
     <p id="legacyNote" hidden class="sub">New jobs start after the current set of videos finishes.</p>
@@ -1302,11 +1357,128 @@ $('clearReply').onclick=()=>feedback('');
 function controlError(msg='') {
   text('controlError',msg);visible('controlError',msg);
 }
+let motionControl=null, motionHold=null;
+function motionPhase(phase) {
+  if (['done','complete'].includes(phase)) return 'finished';
+  return phase || 'waiting';
+}
+function motionBadge(el,phase) {
+  const state=motionPhase(phase);
+  el.dataset.state=state;
+  el.textContent=state==='running'?'Interpolating':
+    Object.hasOwn(statusNames,state)?statusNames[state]:
+    Object.hasOwn(phaseNames,state)?phaseNames[state]:state.replaceAll('_',' ');
+}
+function motionEta(seconds,upstream) {
+  if (!Number.isFinite(seconds) || seconds<=0 || seconds>315360000) return '';
+  const floor=Date.parse(upstream);
+  return 'ETA '+etaText(Math.max(Date.now()+seconds*1000,Number.isFinite(floor)?floor:0));
+}
+function showMotion(d) {
+  const m=d.motion;
+  const opening=$('motion').hidden;
+  visible('motion',!!m);
+  visible('motionLink',!!m);
+  motionControl=null;
+  if (!m) return;
+  const parts=m.parts||[], gpus=m.gpus||[];
+  // When monitoring the same queue, output cannot precede the original master.
+  const aligned=Array.isArray(d.parts) && d.parts.length===parts.length &&
+    parts.every((p,i)=>p.total===d.parts[i]?.total && p.part===d.parts[i]?.part);
+  const overallEta=motionEta(m.eta_seconds,aligned?d.eta:null);
+  const phase=m.stale?'stale':motionPhase(m.phase);
+  const stopped=['stale','offline','error','paused','finished'].includes(phase);
+  const pausing=m.pause_requested && !stopped;
+  motionBadge($('motionState'),pausing?'pausing':phase);
+  if (m.controllable && d.control) {
+    const action=m.pause_requested?'resume':'pause';
+    motionControl={motion:true,local:d.control.local,action,mode:action,cancelling:pausing};
+  }
+  const total=parts.reduce((n,p)=>n+(p.total||0),0);
+  const done=parts.reduce((n,p)=>n+(p.completed||0),0);
+  const pending=parts.reduce((n,p)=>n+Math.max(0,(p.ready||0)-(p.completed||0)),0);
+  const overall=total>0 ? percent(100*done/total) : '';
+  text('motionLink','59.94 fps · '+(overall||$('motionState').textContent)+' ↓');
+  const metrics=$('motionInfo');
+  metrics.replaceChildren();
+  function metric(value,label) {
+    const element=document.createElement('span'), v=document.createElement('strong');
+    if(!metrics.childElementCount) v.className='mint';
+    v.textContent=value;
+    element.append(v,label);
+    metrics.append(element);
+  }
+  if(total) {
+    metric(overall,'verified');
+    metric(num(pending),'source frames pending');
+  }
+  if(!stopped && m.fps>0) metric(m.fps.toFixed(2),'source fps');
+  if(!stopped && !pausing && overallEta) metric(overallEta,'');
+  visible('motionInfo',metrics.childElementCount);
+  const message=m.stale?'No recent update from the interpolation worker. Showing the last readings.':
+    pausing?'Finishing current checkpoints. Wait for “Paused” before using the interpolation GPUs.':
+    m.message || (phase==='waiting' && !pending?'Waiting for the next verified 4K segment.':'');
+  text('motionMessage',message);visible('motionMessage',message);
+  visible('motionGrid',parts.length||gpus.length);
+  visible('motionDevices',gpus.length);
+  function row(title,state,rate,pct,info,detail,filename='') {
+    const el=document.createElement('div');
+    el.append($('videoRow').content.cloneNode(true));
+    el.querySelector('b').textContent=title;
+    motionBadge(el.querySelector('.badge'),state);
+    el.querySelector('.rate').textContent=rate;
+    if (pct!=null) bar(el,pct);
+    else el.querySelector('.bar').hidden=true;
+    el.querySelector('.breakdown span').textContent=info;
+    el.querySelector('.breakdown time').textContent=detail;
+    if(filename){
+      const file=document.createElement('p');
+      file.className='sub filename';file.title=file.textContent=filename;
+      el.append(file);
+    }
+    return el;
+  }
+  $('motionParts').replaceChildren(...parts.map((p,i)=>{
+    const pct=p.total>0?100*(p.completed||0)/p.total:0;
+    const count=p.total_output>0?num(p.completed_output||0)+' / '+num(p.total_output)+' output frames':
+      num(p.completed||0)+' / '+num(p.total||0)+' source frames';
+    const partPhase=motionPhase(p.phase);
+    const detail=partPhase==='finished'?'File ready':!stopped && !pausing && motionEta(p.eta_seconds,aligned?d.parts[i].eta:null) ||
+      (p.ready?'Backlog '+num(Math.max(0,p.ready-(p.completed||0))):'Waiting for upscale');
+    return row('Part '+(p.part??'–')+(!p.ready && partPhase==='waiting'?' · Waiting for 4K':''),m.stale?'stale':partPhase,percent(pct),pct,count,detail,p.filename);
+  }));
+  $('motionDevices').replaceChildren(...gpus.map(g=>{
+    const model=(g.name||'').replace(/^NVIDIA (GeForce )?/,'');
+    const working=g.end>g.start;
+    const pct=working && g.through_frame!=null?100*(g.through_frame-g.start)/(g.end-g.start):null;
+    const readings=[
+      g.gpu_pct!=null?Math.round(g.gpu_pct)+'% GPU':'',
+      g.used_mib!=null?(g.used_mib/1024).toFixed(1)+' GiB':'',
+      g.temperature_c!=null?Math.round(g.temperature_c)+' °C':''
+    ].filter(Boolean).join(' · ');
+    const info=working?'Part '+(g.part??'–')+' · '+num(g.start)+'–'+num(g.end-1):g.message||'';
+    return row('GPU '+(g.index??'–')+(model?' · '+model:''),m.stale?'stale':g.phase,
+      g.fps>0 && !stopped?g.fps.toFixed(2)+' fps':'',pct,info,readings,working && g.message);
+  }));
+  if(opening && location.hash==='#motion') $('motion').scrollIntoView();
+}
 function actionIsCurrent() {
+  if(requested?.motion) return motionControl && requested.action===motionControl.action && requested.cancelling===motionControl.cancelling &&
+    requested.local===motionControl.local;
   return requested && liveControl && requested.identity===activeId && liveControl.mode===requested.mode &&
     liveControl.action===requested.action && liveControl.local===requested.local;
 }
 function controlButtons(){
+  if(motionHold && (Date.now()>motionHold.until || motionHold.action!==motionControl?.action)) motionHold=null;
+  const button=$('motionControl');
+  visible('motionControl',!!motionControl);
+  button.disabled=!motionControl || sending || !!motionHold;
+  if(motionControl) {
+    const a=motionControl.action;
+    button.dataset.action=a;
+    $('motionIcon').setAttribute('href','#'+controlLabels[a][2]);
+    text('motionAction',motionHold?'Updating…':motionControl.cancelling?'Cancel interpolation pause':controlLabels[a][0]+' interpolation');
+  }
   const el=$('processControl');
   const c=liveControl;
   const action=c?.action;
@@ -1330,7 +1502,7 @@ function controlButtons(){
   el.setAttribute('aria-label',el.title);
   visible('forgetSession',!!readCode());
   if(controlModal.open){
-    $('confirmControl').disabled=locked || !actionIsCurrent();
+    $('confirmControl').disabled=sending || !!(requested?.motion?motionHold:actionHold) || !actionIsCurrent();
     if(!sending && !actionIsCurrent()) controlError('Processing status changed. Go back and check the current controls.');
   }
 }
@@ -1353,22 +1525,34 @@ function timingHelp() {
     'Wait for the current segment to finish and pass verification. On resume, the renderer may read earlier frames to restore motion context.');
 }
 $('pauseTiming').onchange=timingHelp;
-$('processControl').onclick=()=>{
-  if(!liveControl || sending || actionHold || !Object.hasOwn(controlLabels,liveControl.action)) return;
-  requested={...liveControl,identity:activeId};
+$('processControl').onclick=()=>openControl(liveControl);
+$('motionControl').onclick=()=>openControl(motionControl);
+function openControl(target){
+  if(!target || sending || (target.motion?motionHold:actionHold) || !Object.hasOwn(controlLabels,target.action)) return;
+  requested={...target,identity:activeId};
   const {action,local}=requested;
   const [verb,detail]=controlLabels[action];
   text('controlTitle',verb+detail+'?');
   text('controlMessage',controlNotes[action]);
   text('confirmControl',verb+detail);
-  if(requested.retryable) {
+  if(requested.cancelling) {
+    text('controlTitle','Cancel interpolation pause?');
+    text('confirmControl','Cancel pause');
+    text('controlMessage','Keep interpolating at 59.94 fps after the current checkpoints. The upscaling queue is unchanged.');
+  } else if(requested.motion) {
+    text('controlTitle',verb+' interpolation?');
+    text('confirmControl',verb+' interpolation');
+    text('controlMessage',action==='pause'?
+      'Each interpolation worker finishes its current checkpoint, then releases GPU memory. The upscale continues independently.':
+      'Resume the 59.94 fps version from verified segments. This does not change the upscaling queue.');
+  } else if(requested.retryable) {
     text('controlTitle','Retry this job?');
     text('controlMessage','The worker will check the input and saved progress before trying again.');
     text('confirmControl','Retry job');
   } else if(profile==='demo') {
     text('controlMessage',action==='pause'?'Processing stops after a verified checkpoint. Wait for “Paused” before closing the worker.':action==='resume'?'The worker will check the saved progress and continue processing.':'The worker will keep processing the current video.');
   }
-  visible('timingGroup',action==='pause' && profile!=='demo');
+  visible('timingGroup',!requested.motion && action==='pause' && profile!=='demo');
   $('pauseTiming').value='pause';timingHelp();
   visible('credentials',!local);
   $('controlCode').value='';$('rememberCode').checked=false;
@@ -1380,9 +1564,10 @@ $('cancelControl').onclick=()=>{if(!sending) controlModal.close();};
 controlModal.oncancel=e=>{if(sending) e.preventDefault();};
 controlModal.onclose=()=>{requested=null;$('controlCode').value='';};
 $('confirmControl').onclick=async()=>{
-  if(!controlModal.open || sending || actionHold || !actionIsCurrent()) return;
-  const {action,local,mode}=requested;
-  const selected=action==='pause' && $('pauseTiming').value==='scene'?'scene':action;
+  if(!controlModal.open || sending || !actionIsCurrent() || (requested.motion?motionHold:actionHold)) return;
+  const {action,local,mode,motion}=requested;
+  const confirmation=$('confirmControl').textContent;
+  const selected=!motion && action==='pause' && $('pauseTiming').value==='scene'?'scene':action;
   const remembered=local?'':readCode();
   const code=local?'local':remembered||$('controlCode').value.trim();
   if(!code || /[^\x21-\x7e]/.test(code)){
@@ -1395,9 +1580,9 @@ $('confirmControl').onclick=async()=>{
   text('confirmControl','Sending…');controlButtons();
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
   try{
-    const r=await fetch('/api/control',{method:'POST',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,
+    const r=await fetch(motion?'/api/motion':'/api/control',{method:'POST',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-Clear-View-Control':code},
-      body:JSON.stringify({action:selected,job:currentStatus.job_id??(legacy?'legacy':undefined)})});
+      body:JSON.stringify(motion?{action}:{action:selected,job:currentStatus.job_id??(legacy?'legacy':undefined)})});
     if(r.status===401){
       if(!local) forget();
       controlError(local?'Local access was denied. Refresh and retry.':'That code was not accepted. Enter it again.');
@@ -1409,16 +1594,18 @@ $('confirmControl').onclick=async()=>{
     if(keep) {
       try {sessionStorage.setItem(codeKey,code);} catch {extra=' This browser could not remember the code.';}
     }
-    actionHold={mode,until:Date.now()+6500};
+    if(motion) motionHold={action,until:Date.now()+6500};
+    else actionHold={mode,until:Date.now()+6500};
     controlModal.close();
     feedback((result.message||'Request received. Waiting for the renderer to update.')+extra);
   } catch {
     controlError('No confirmation received. Check the current status before retrying.');
-    actionHold={mode,until:Date.now()+5000};
+    if(motion) motionHold={action,until:Date.now()+5000};
+    else actionHold={mode,until:Date.now()+5000};
   } finally {
     clearTimeout(timer);sending=false;
     for(const id of busy) $(id).disabled=false;
-    text('confirmControl',requested?.retryable?'Retry job':controlLabels[action][0]+controlLabels[action][1]);
+    text('confirmControl',confirmation);
     controlButtons();refresh();
   }
 };
@@ -1789,6 +1976,7 @@ function render(d) {
     'Try the full workflow with CPU scaling. Pick a 16:9 video, choose where to save it and watch the 4K render progress.':
     'Turn a 1080p video into a 4K MKV with FlashVSR+. Preview the result while it renders and queue more videos whenever you like.');
   showJobs(d);
+  showMotion(d);
   d=processing({...d,parts:d.parts||[]});
   text('tick','Updated '+clock.format(d.now?new Date(d.now):new Date()));
   badge($('state'),d.state);
@@ -1859,7 +2047,7 @@ async function refresh(){
     if(!r.ok) throw new Error('Status unavailable');
     render(await r.json());
   } catch(err) {
-    currentStatus=liveControl=null;controlButtons();$('newUpscale').disabled=$('startUpscale').disabled=true;
+    currentStatus=liveControl=motionControl=null;controlButtons();$('newUpscale').disabled=$('startUpscale').disabled=true;
     badge($('state'),'offline');
     notice($('readings').hidden?'Cannot reach the render monitor. Retrying…':'Updates interrupted. Showing the last readings while reconnecting…');
     console.warn('Dashboard update failed',err);

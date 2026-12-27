@@ -9,7 +9,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import segments, media, auth
+from . import segments, media, auth, motion
 
 HERE = Path(__file__).resolve().parent
 access = None
@@ -23,6 +23,8 @@ def snapshot(local):
     with snapshot_lock:
         if snapshot_data is None or time.monotonic() - snapshot_at >= 2:
             data = media.build_status(access.manager)
+            if (report := motion.status()) is not None:
+                data = dict(data, motion=report)
             snapshot_data = {
                 k: json.dumps(
                     dict(data, control=dict(data["control"], local=k)),
@@ -72,7 +74,7 @@ class Dashboard(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
-            if self.path in ("/api/control", "/api/jobs"):
+            if self.path in ("/api/control", "/api/jobs", "/api/motion"):
                 with snapshot_lock:
                     snapshot_at = -1e6
 

@@ -9,6 +9,9 @@ local/
 *.jsonl
 **/control-code.txt
 **/job.json
+motion.json
+motion-config.json
+motion-state/
 **/status.json
 **/target/
 __pycache__/
