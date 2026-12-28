@@ -3,7 +3,10 @@
 </p>
 <h1 align="center">Clear View</h1>
 <p align="center"><strong>Turn a 1080p film or episode into a 4K HEVC movie on your own Linux workstation.</strong></p>
-<p align="center"><a href="#battlestar-galactica-face-comparisons">Face comparisons</a> · <a href="#quick-start">Quick start</a> · <a href="#choose-audio-tracks">Audio</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#dual-gpu-frame-interpolation">59.94 fps</a> · <a href="#reading-the-interpolation-dashboard">Motion dashboard</a> · <a href="#performance">Performance</a> · <a href="#how-the-rust-queue-verifies-and-resumes-a-render">Rust</a> · <a href="#how-the-gpu-worker-processes-a-shot">GPU internals</a></p>
+<p align="center">
+  <a href="#battlestar-galactica-face-comparisons">Face comparisons</a> · <a href="#quick-start">Quick start</a> · <a href="#choose-audio-tracks">Audio</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#reading-the-interpolation-dashboard">Motion dashboard</a><br>
+  <a href="#rendering-pipeline">Pipeline</a> · <a href="#where-the-rust-code-lives">Rust source</a> · <a href="#how-the-rtx-3090-kernels-work">RTX 3090 kernels</a> · <a href="#dual-gpu-frame-interpolation">59.94 fps</a> · <a href="#performance">Benchmarks</a>
+</p>
 
 Clear View is an open-source application for **upscaling long videos with AI**. It runs [FlashVSR+ Turbo](https://github.com/OpenImagingLab/FlashVSR_Plus) on a local NVIDIA GPU. The model uses neighboring frames to reconstruct detail as people and objects move. You get a 3840 × 2160 Matroska file at the original frame rate, with your choice of audio tracks, compatible subtitles, attachments and chapters.
 
@@ -137,6 +140,25 @@ Both bundled videos are silent, original animation. The dashboard screenshots sh
 <p><img src="docs/images/mobile.png" width="320" alt="Phone layout with stacked source and verified output and a completed progress bar"></p>
 </details>
 
+## Rendering pipeline
+
+**Rust schedules and verifies work on the CPU. Triton compiles the RTX 3090 kernels that run on the GPU.** Python connects the dashboard to the queue, prepares the video and runs FlashVSR+ through PyTorch. To follow a render in the code, start with the [three Rust components](#where-the-rust-code-lives) or the [SM86 kernel walkthrough](#how-the-rtx-3090-kernels-work).
+
+<p align="center">
+  <a href="docs/diagrams/01-Pipeline.png"><img src="docs/diagrams/01-Pipeline.png" width="680" alt="Clear View scans a 1080p source, upscales it with FlashVSR+ and verifies each 4K segment. These feed the original-rate MKV and an optional 59.94 fps copy that inherits its tracks."></a>
+</p>
+
+[View all five diagrams as a PDF](docs/diagrams/Clear-View-Flowcharts.pdf) · [Full-resolution images](docs/diagrams) · [Editable SVG files](docs/diagrams/sources)
+
+### Follow one segment through Clear View
+
+1. **Prepare the job.** The [dashboard](web/index.html) records your source, destination and audio choices. [`jobs.py`](jobs.py) checks the source timestamps, detects likely scene cuts and writes the job description and cut list. The [Rust engine](engine/src/main.rs) checks the source identity and chooses a frame range.
+2. **Render the picture.** The [GPU worker](gpu/backend.py) keeps one model loaded. FFmpeg decodes the requested 1080p frames, FlashVSR+ reconstructs detail across time, and NVENC produces a silent 4K HEVC segment at the input frame rate.
+3. **Publish a checkpoint.** The [Rust verifier](verifier/src/main.rs) checks the encoded stream, decodes every frame and computes a file digest. The engine publishes a receipt with the frame range, size, digest and timings. The dashboard can now [play the segment](#monitoring-and-control) while the next one renders.
+4. **Create the files.** The [finalizer](finalize.py) joins verified segments without re-encoding the video and adds the [chosen soundtrack](#choose-audio-tracks), subtitles and chapters. The optional [RIFE worker](#dual-gpu-frame-interpolation) can start from those same checkpoints before the first movie is complete. Its final assembly waits for the first MKV so both versions carry the same tracks.
+
+The example shows a 23.976 fps source. The upscaler preserves [other supported input rates](#input-and-output-contract) too. The optional 59.94 fps conversion currently requires 23.976 fps 4K checkpoints.
+
 ## Install FlashVSR+
 
 The reference target is an RTX 3090 with 24 GiB of VRAM, NVIDIA drivers compatible with CUDA 12.4, working HEVC Main 10 NVENC and native BF16 support. Allow **23,550 MiB of free VRAM**, **76 GiB of available host RAM**, and **14 GiB free in /dev/shm** at startup. The encoder must accept P010 and preset P7. A card with CUDA support alone may lack this encoder. Use a local filesystem supporting hard links and directory fsync for output. Plan for the verified segments plus a separate full MKV, including all audio tracks. The 6 GiB checkpoint reserve is only a stop threshold.
@@ -218,24 +240,9 @@ Frame URLs are short-lived grants for advertised timestamps. A single CPU decode
 
 The dual-GPU setup refers to **two interpolation cards**. Our reference workstation uses three GPUs in total. One GPU runs the upscale, and the two others share the work of generating intermediate frames. With only two GPUs in the machine, assign one to each stage.
 
-```text
-1080p, 23.976 fps
-        │
-        ▼
- RTX 3090 · FlashVSR+ ──► Rust verifies 4K segments ──► 23.976 fps 4K MKV
-                                 │                            │
-                       read verified ranges                   │
-                       ┌─────────┴─────────┐                  │
-                       ▼                   ▼                  │
-              GTX 1070 · RIFE     GTX 1070 · RIFE             │
-                       └─────────┬─────────┘            audio, subtitles,
-                                 ▼                     chapters, attachments
-                      x265 encode and verify                  │
-                                 └──────────► assemble ◄──────┘
-                                                 │
-                                                 ▼
-                                          59.94 fps 4K MKV
-```
+<p align="center">
+  <a href="docs/diagrams/04-Motion.png"><img src="docs/diagrams/04-Motion.png" width="680" alt="Two input frame intervals become five 59.94 fps output frames. Two GTX 1070s handle separate RIFE ranges, then the CPU encodes and verifies them before assembly."></a>
+</p>
 
 1. **Read verified work.** The Rust queue publishes each 4K segment with a receipt recording the source range, size and SHA-256 digest. The motion worker validates its inputs before decoding. A segment still being written stays out of the queue.
 2. **Split the work.** Each available GPU takes a different range of up to 120 source frames. The first card to finish takes the next available range. Both can work on the same episode, and a faster card can finish more ranges. The scheduler matches each configured GPU UUID to its Vulkan device index, which matters when the cards have identical names.
@@ -306,20 +313,61 @@ The dashboard estimates completion from recent processing rates and remaining wo
 
 ## Performance
 
-A matched **109-frame** experiment on an RTX 3090 compared the original and tuned kernels in the workstation pipeline from which this repository was extracted. Both runs used the Rust controller, a 61-frame segment and a 48-frame continuation, 1080p input at 24000/1001 fps, and the same 4K Main 10 settings.
+The reference RTX 3090 workstation ran **two separate comparisons on the same 109 frames**. The [host pipeline](#where-the-rust-code-lives) improved throughput by **7.36%**. With that pipeline active on both sides of a second test, the [SM86 kernels and layout changes](#how-the-rtx-3090-kernels-work) improved throughput by **11.94%**. Each percentage uses its own baseline.
 
-| Kernel configuration | Active elapsed | Frames per second | Cold start, measured separately |
+<p align="center">
+  <a href="docs/diagrams/05-Benchmarks.png"><img src="docs/diagrams/05-Benchmarks.png" width="680" alt="Two matched 109-frame tests. The host changes cut active time from 190.740 to 177.669 seconds. GPU tuning cut it from 176.397 to 157.576 seconds. Corresponding MP4 segments matched byte for byte."></a>
+</p>
+
+### Results on the RTX 3090
+
+| Test and configuration | Active time | Source frames/s | Cold start |
 | --- | ---: | ---: | ---: |
-| Reference | 176.397 s | 0.618 | 13.38 s |
-| SM86 optimizations | 157.576 s | 0.692 | 14.19 s |
+| A · Original input and verification | 190.740 s | 0.5715 | 13.779 s |
+| A · Optimized host pipeline | 177.669 s | 0.6135 | 16.608 s |
+| B · Optimized host, reference kernels | 176.397 s | 0.6179 | 13.381 s |
+| B · Optimized host, SM86 kernels | 157.576 s | 0.6917 | 14.186 s |
 
-Throughput rose **11.9%** and elapsed processing time fell **10.7%**. All 109 pre-encode and decoded frame hashes agreed across the two runs. Both pairs of encoded MP4 files were byte-identical. Timing included input, inference, color correction, hashing, encoding and checkpoint verification. It excluded final assembly. This short historical result does not establish the performance of a fresh install, other clips or other cards. The portable release was tested end to end with the CPU demo and compiled for SM86 offline. Its GPU path still needs a fresh hardware run.
+**Test A saved 13.071 seconds of active time (6.85%).** The Rust benchmark driver timed both runs. The reference used the original Python input and verification path and polled `nvidia-smi`. The optimized run combined Rust RGB packing, one-window prefetch, buffered transfers of attention history, direct NVML telemetry and CPU verification that overlaps rendering. The model math stayed the same. The measurement covers the whole set of changes, so it cannot isolate the contribution of any one component or language.
 
-To estimate your own render, divide the number of remaining frames by verified fps. At 0.692 fps, one minute of 23.976 fps footage takes about 35 minutes of processing. Short inputs have proportionally higher startup costs. Use consecutive shots and log the GPU, driver, model revision, warm-up, elapsed time and output checks when comparing changes.
+**Test B saved 18.821 seconds of active time (10.67%).** Both runs used the optimized host pipeline. The reference used the existing GPU implementation with attention history in VRAM. The tuned run changed the attention schedule, fused elementwise operations, and reduced repeated tensor rearrangements. Its baseline was a fresh run, which explains the small timing difference from the last row of test A.
+
+### What the tests measured
+
+- **Workload.** Each run used zero-based source frames 13,446 through 13,554 inclusive. A 61-frame segment followed by a 48-frame continuation exercised a checkpoint inside a shot. The 1920 × 1080 source ran at `24000/1001` fps. All four runs used FlashVSR+ Turbo, BF16, seed 1, five levels of wavelet color correction and 3840 × 2160 HEVC Main 10 with NVENC P7 HQ at constant QP 13.
+- **Clock.** Active time ran from the first render request through the last segment verification. It includes input preparation, inference, color correction, diagnostic frame hashing, encoding and verification. The table reports startup separately. Shutdown, offline comparisons and final MKV assembly are outside that window.
+- **Output checks.** For each comparison, all 109 frame hashes matched before encoding and again after decoding. The checks also compared timing and HEVC metadata. Each of the two optimized MP4 segments matched its reference byte for byte. This tests agreement with the reference path on this sample. It does not establish how faithfully the model reconstructs the original scene or guarantee identical results on other clips.
+- **Scope.** These are individual historical runs from the workstation implementation that preceded this portable release. They show the effect of each change on that hardware. We have not repeated the GPU benchmark end to end on a fresh installation of the portable release. The [CPU demo](#quick-start) and [offline SM86 compilation](#reproducing-the-build) exercise different parts of the software.
+
+### Estimate a render
+
+Use **remaining source frames ÷ verified source frames per second**. For example, one minute at 23.976 fps contains about 1,439 frames. At 0.6917 source frames/s, the upscale takes roughly 35 minutes of active processing. Allow extra time for startup, interruptions and final assembly. For a longer run, compare your dashboard rate with the [12-hour measurements](#measured-throughput-and-completion-time), which include two interpolation GPUs working alongside the upscaler.
+
+When comparing configurations, use the same shots, frame boundaries, model revision, seed and encoding settings. Record the GPU and driver, startup time, active wall time, verified frame count and output checks. Report throughput gain as `(new fps / baseline fps − 1) × 100` and time saved as `(1 − new seconds / baseline seconds) × 100`.
 
 ## How the Rust queue verifies and resumes a render
 
-[Jobs](jobs.py) counts decoded frames, checks cadence and detects scene cuts in one CPU pass. The [Rust engine](engine/src/main.rs) locks one job directory, checks SHA-256 digests of the source and cut list, then starts a persistent [backend](backend.sh). The backend keeps the model loaded between segments. The engine exchanges small JSON messages over pipes. Video frames stay out of the control channel.
+### Where the Rust code lives
+
+The Rust build produces **two executables and one shared library**. The executables plan and verify work. The shared library runs inside the Python worker and prepares the data that goes to CUDA. Looking only in [`gpu/`](gpu/) will show the inference code.
+
+| Rust source | Build output | Responsibility |
+| --- | --- | --- |
+| [`engine/src/main.rs`](engine/src/main.rs) | `clear-view-engine` | Lock the job, choose ranges, drive the backend, commit verified checkpoints and recover after interruption. |
+| [`input/rgb_window.rs`](input/rgb_window.rs) | `input/librgb_window.so` | Pack floating-point RGB samples into the channel order the model expects, using AVX2 on supported x86-64 CPUs. |
+| [`verifier/src/main.rs`](verifier/src/main.rs) | `clear-view-verify` | Check the format and timeline with FFprobe, run a full CPU decode with FFmpeg and compute a SHA-256 digest. |
+
+<p align="center">
+  <a href="docs/diagrams/02-Rust.png"><img src="docs/diagrams/02-Rust.png" width="680" alt="Three Rust components schedule ranges, prepare RGB planes and verify encoded segments. The CPU checks segment A while the GPU renders segment B, with at most one verification pending."></a>
+</p>
+
+[`jobs.py`](jobs.py) counts decoded frames, checks cadence and detects scene cuts in one CPU pass. After checking the source and cut list digests, the engine launches [`backend.sh`](backend.sh) once for the active render. The launcher selects the CPU demo or [FlashVSR+ worker](gpu/backend.py). The engine sends JSON requests with the source path, frame bounds, context settings and output path. The worker reads the video directly and returns progress and timing messages. Keeping pixels out of these pipes lets the engine manage the queue while the model stays loaded between requests.
+
+### How frames reach the GPU
+
+A model window can span multiple 16-frame input batches. [`input/input_fast.py`](input/input_fast.py) returns a view when the whole window fits in one batch. When it needs to join compatible batches, the adapter calls the Rust `rgb_window` function through Python’s `ctypes` interface. It passes frame pointers directly to the compiled library, which writes the red, green and blue planes into one destination buffer. This changes memory layout without resampling the image or altering the floating-point values.
+
+The adapter divides large copies among up to four threads and keeps the input tensors alive until the work finishes. Rust selects vectorized AVX2 instructions at runtime or uses scalar copies on other CPUs. Unsupported tensor layouts go through `torch.cat`. [`gpu/prefetch.py`](gpu/prefetch.py) prepares one window ahead so the GPU can process the current group while the CPU prepares the next one.
 
 ### Build and inspect a job
 
@@ -341,13 +389,19 @@ engine/target/release/clear-view-engine run "$JOB"
 
 The FlashVSR+ startup checks require at least 23,550 MiB of free GPU memory and a temperature of 78 °C or below. The engine also checks for 76 GiB of available host RAM, 14 GiB free in `/dev/shm` and 6 GiB free for checkpoints. Exit code 75 indicates a resource wait. The `demo` profile uses software scaling and encoding to exercise the queue without CUDA.
 
-For FlashVSR+, run `bash input/build.sh` to build the [Rust RGB window helper](input/rgb_window.rs). It copies interleaved RGB floats directly into channel planes, using AVX2 on supported x86-64 CPUs and scalar copies elsewhere. It rearranges pixels without changing their numerical values.
+For FlashVSR+, run `bash input/build.sh` as well. The [build script](input/build.sh) calls `rustc` directly to produce the shared library that the GPU worker loads. Building the two Cargo projects alone leaves that library unbuilt.
 
 ### Scheduling, overlap and pauses
 
-`Plan::choose` uses zero-based frame ranges with an exclusive end. It caps the first segment at 93 frames, a continuation at 240 and a fresh scene at 237. These lengths align with the model’s initial 13 frames and subsequent groups of 16. The planner prefers the last eligible scene cut near the end of a segment. Shorter segments reduce the amount of work at risk but increase verification and encoding overhead.
+[`Plan::choose`](engine/src/main.rs#L417-L440) uses zero-based ranges with an exclusive end. The first segment can contain 93 frames. A fresh shot can contain up to 237 frames, and a continuation can contain 240. The first two limits fit a 13-frame opening group followed by five or fourteen groups of 16. A continuation fits fifteen full groups. The planner prefers the last eligible cut near the end of the range so the next request can start with fresh motion history.
 
-Within a continuous shot, the engine sends the next render request before verifying the previous segment on the CPU. Only one completed segment can await verification. At a scene cut, the engine finishes verification before starting the next shot. Receipts record `render_seconds`, `verification_s` and `overlap`. The throughput estimate excludes concurrent verification time to avoid double counting. Startup, recovery and final assembly add wall time.
+For example, in a long opening shot with no cuts or pause requests, the [render loop](engine/src/main.rs#L925-L966) works as follows.
+
+1. **Render A.** The GPU worker writes frames 0–92 to a temporary MP4. The engine records the completed encode in `.pending/rendered.json`.
+2. **Start B, then verify A.** The engine sends the request for frames 93–332 to the same worker. While the GPU renders B, the CPU verifies A. Only one completed segment can await verification.
+3. **Commit A.** After the checks pass, the engine publishes A and its receipt. A becomes available for playback, interpolation and recovery. At a planned shot boundary or when stopping for a pause, the engine finishes pending verification before proceeding.
+
+Receipts record `render_seconds`, `verification_s` and `overlap`. The engine counts verification time separately only when it ran outside the next render. Adding every verification duration to elapsed render time would count overlapping work twice.
 
 A `pause` request stops after a verified checkpoint and releases the backend. Resuming mid-shot replays up to 61 preceding frames to rebuild context without duplicating output. The replay cannot guarantee identical motion history. Choose `scene` to wait for a boundary where the model would reset naturally. Both pauses exit successfully with `phase` set to `paused` and leave the job unfinished.
 
@@ -383,21 +437,51 @@ The FlashVSR+ profile takes 1920×1080 progressive BT.709 video to 3840×2160 at
 
 ### Preparing overlapping windows
 
-[Input and output commands](gpu/video_io.py) seek a quarter frame before each requested start to tolerate millisecond timestamp rounding on constant-rate sources. FFmpeg decodes RGB on the CPU. [The frame reader](gpu/gpu_opt.py) adds four mirrored lines above and below the picture, then uses the upstream bicubic preprocessing at 3840×2176. This makes the token grid fit complete attention windows. The writer removes eight lines from each edge of the doubled image.
+The [FFmpeg decoder](gpu/video_io.py) seeks a quarter frame before the requested start to tolerate millisecond timestamp rounding on constant-rate sources. It decodes RGB on the CPU. The [frame reader](gpu/gpu_opt.py#L31-L65) mirrors four rows above and below the 1080p image, then uses the upstream bicubic preprocessing to reach 3840 × 2176. The extra rows allow complete attention windows. The [Rust input helper and prefetch thread](#how-frames-reach-the-gpu) prepare the next group while inference runs.
 
-[The Rust input routine](input/rgb_window.rs) separates interleaved RGB into three channel planes without changing float values. It selects AVX2 at runtime on supported x86-64 CPUs and uses a scalar implementation elsewhere. [The Python adapter](input/input_fast.py) avoids a copy for windows within a single batch. It divides large copies among four workers and keeps the source tensors alive until all copies finish. One reusable buffer limits repeated allocation. [Lookahead](gpu/prefetch.py) prepares one window while the model works on the preceding window.
+### How the RTX 3090 kernels work
+
+**Why are the kernels in `.py` files?** PyTorch runs the model and launches GPU work from Python. Functions decorated with `@triton.jit`, such as [`_stream_block_sparse_fwd`](gpu/paired.py#L23-L60), describe parallel work in Triton. Triton compiles each specialization into NVIDIA device code. For example, the GPU runs the `tl.dot` matrix operations inside the attention kernel. The [Rust controller](#where-the-rust-code-lives) schedules the video segments around that work.
+
+<p align="center">
+  <a href="docs/diagrams/03-RTX-3090.png"><img src="docs/diagrams/03-RTX-3090.png" width="680" alt="The RTX 3090 path selects SM86 kernels, combines elementwise operations, pairs attention windows across time and restores token order before decoding and NVENC encoding."></a>
+</p>
+
+[`gpu/backend.py`](gpu/backend.py#L239-L266) checks the visible CUDA device and native BF16 support. On compute capability **8.6** (SM86), it calls [`stream86.install()`](gpu/stream86.py#L32-L44) to select the specialized attention, elementwise and layout routines for this worker process. Other supported CUDA devices use the resident path. The ready message identifies the selection as `sm86` or `resident`. The [RTX 3090 timings](#performance) apply only to the tested hardware and configuration.
+
+#### From pixels to attention windows
+
+The transformer represents the padded video as a grid of **4 × 136 × 240 tokens** across time, height and width. A token represents model features, so those dimensions differ from the video’s frame count and pixel dimensions. Each group contains 130,560 tokens. Dividing it into `2 × 8 × 8` windows gives two temporal positions, each with a `17 × 30` grid. That is 1,020 windows of 128 tokens each.
+
+Attention lets a region use information from nearby regions and earlier frames. Each **query** scores a set of **keys** and uses the resulting weights to combine their **values**. FlashVSR+ divides these features into 12 attention heads of 128 channels each. The worker processes three heads at a time, reuses the query buffer for their results and overwrites old history only after reading it.
+
+#### Where the kernel work goes
+
+| Source | What changes on the RTX 3090 |
+| --- | --- |
+| [`gpu/exact_layout.py`](gpu/exact_layout.py) | Make the token tensor contiguous once before the transformer blocks. Cache the small wavelet filter by device, data type and channel count so color correction reuses it. |
+| [`gpu/pointwise/fused_block.py`](gpu/pointwise/fused_block.py) | Combine scaling and shifting, and combine gating with the residual addition. These kernels avoid writing full intermediate tensors to VRAM and reading them back. Explicit BF16 rounding preserves the original intermediate precision. |
+| [`gpu/pointwise/rope.py`](gpu/pointwise/rope.py) | Keep the original FP32 mean-square reduction and reciprocal square root. Apply normalization and rotary position information to queries and keys, then write directly into window order. The rotation uses separate FP64 products and preserves the BF16 rounding steps. |
+| [`gpu/stream86.py`](gpu/stream86.py) | Choose three-column strips, 128 query rows and two pipeline stages for both supported local ranges. After attention, restore token order for the output projection. |
+| [`gpu/paired.py`](gpu/paired.py) | Assign neighboring Triton program IDs to the two temporal windows at the same spatial location. This puts requests with shared neighborhoods close together while keeping the order of keys inside each query unchanged. |
+
+The [attention kernel](gpu/paired.py#L90-L136) walks packed lists of selected key blocks. For each 128-row query tile it updates a running maximum, normalization sum and weighted result as blocks arrive. This **online softmax** avoids storing a full matrix of scores for every query and key. The tuned path uses BF16 matrix operands and FP32 accumulators. Changing the access order across windows can improve memory reuse while preserving the calculation inside each row.
 
 ### Keeping attention on the GPU
 
-[The model loader](gpu/fast.py) keeps weights on the selected GPU. [The resident implementation](gpu/resident.py) reserves about 15 GiB of BF16 storage for transformer keys and values. It processes three heads at a time, reuses the query workspace for results and updates the cache after reading the preceding context. At this exact geometry the sparse selection budget covers every valid local candidate. The implementation checks the candidate and upstream sparse masks for equality before reusing a layout. A changed shape or selection rule can invalidate that shortcut.
+[`gpu/fast.py`](gpu/fast.py) keeps the model weights on the selected GPU. During the transformer phase, [`resident.reserve`](gpu/resident.py#L159-L173) allocates about 14.94 GiB for the BF16 key and value history. This lets the current group use preceding context without repeatedly fetching it from system RAM.
 
-[The SM86 schedule](gpu/stream86.py) invokes a [Triton attention kernel](gpu/paired.py) that visits corresponding temporal windows together in strips of three spatial windows. It uses 128 query rows, two pipeline stages and FP32 softmax accumulation. [Fused modulation and residual updates](gpu/pointwise/fused_block.py) preserve intermediate BF16 rounding. [Rotary projection](gpu/pointwise/rope.py) combines normalization, rotation and partitioning, retaining the upstream reduction order and separate double-precision products. [Layout helpers](gpu/exact_layout.py) make the token residual contiguous once and reuse wavelet coefficients. Other supported CUDA architectures use the resident implementation without the SM86 specializations. Their performance and output require independent validation.
+The [mask cache](gpu/resident.py#L71-L102) exploits a property of this specific grid. The model’s selection budget covers every valid local candidate. Before reuse, the worker checks that the candidate mask and cache indices agree with the upstream sparse selection. A different grid or selection budget requires revalidation.
 
 ### Checkpoint boundaries and encoding
 
-The first transformer group produces 13 frames. Later groups produce 16, with four frames of lookahead and repeated edge frames at the end of a shot. A continuous shot can span multiple segments. Between segments, two pinned 128 MiB buffers move the attention history to host memory and back. The decoder's temporal state also survives a continuous boundary. A cold restart within a shot rebuilds context from 61 earlier frames and discards their output. This can differ from uninterrupted inference because the original live state is gone.
+[The session](gpu/gpu_opt.py) runs the transformer, the temporal decoder and NVENC in phases to fit the 24 GiB card. Model weights stay on the GPU. The worker stores intermediate latent tensors in host memory until the decoder needs them.
 
-[The session](gpu/gpu_opt.py) decodes serially, corrects color and transfers 10-bit planar RGB through a bounded queue. An anonymous file in `/dev/shm` holds at most 240 output frames, about 11.1 GiB. NVENC starts after temporary decoder allocations are released. FFmpeg converts to limited-range BT.709 P010 and encodes HEVC Main 10 at preset P7 and constant QP 13. This is a lossy, high-bitrate 4K encode. Allow capacity for both segment storage and the final output.
+- **Inside a shot**, the first group produces up to 13 frames and subsequent groups up to 16. The reader supplies four frames of lookahead and repeats the last available frame for end padding. If the shot continues across a checkpoint, the worker saves its attention history to system RAM through [two alternating 128 MiB pinned buffers](gpu/prefetch.py). CUDA events guard buffer reuse. It also retains the input projection and decoder state. The next segment restores that context before continuing.
+- **At a scene boundary**, the worker can discard previous context. After a cold restart inside a shot, the [Rust queue](#scheduling-overlap-and-pauses) requests up to 61 earlier frames to rebuild it. The worker discards the replayed output. The reconstructed history may differ from an uninterrupted run.
+- **During output**, the decoder processes groups serially and the worker applies five levels of wavelet color correction. The [writer](gpu/gpu_opt.py#L67-L98) crops eight rows from the top and eight from the bottom, packs 10-bit planar GBR and stages up to 240 frames in an anonymous file in `/dev/shm` (about 11.1 GiB). After decoder workspaces are released, [FFmpeg](gpu/video_io.py) converts to limited-range BT.709 P010 and starts NVENC in HEVC Main 10 mode, preset P7 HQ, constant QP 13. This is a lossy, high-bitrate encode.
+
+**Why GPU utilization varies.** CUDA inference, host transfers, CPU preparation, fixed-function video encoding and verification use different resources. A dip in GPU utilization can coincide with useful work, especially during a phase change. To locate a bottleneck, compare verified frames per second with the worker’s `window_wait`, `state_save`, `state_load`, `inference` and `decode_encode` timings. The wait and transfer counters sit inside the larger phases, so summing all five would double-count time.
 
 ### Reproducing the build
 
