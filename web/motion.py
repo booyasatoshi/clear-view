@@ -76,16 +76,20 @@ def _public(record, numbers, strings):
     return result
 
 
-def _read(fd):
+def _document(fd, name):
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
-    with os.fdopen(os.open("status.json", flags, dir_fd=fd), "rb") as f:
+    with os.fdopen(os.open(name, flags, dir_fd=fd), "rb") as f:
         info = os.fstat(f.fileno())
         if not _regular(info) or info.st_size > MAX_SIZE:
             raise ValueError
         raw = f.read(MAX_SIZE + 1)
         if len(raw) > MAX_SIZE:
             raise ValueError
-    data = json.loads(raw)
+    return json.loads(raw), info.st_mtime
+
+
+def _read(fd):
+    data, modified = _document(fd, "status.json")
     report = _public(data, "fps eta_seconds", "phase message updated")
     if not report.get("phase"):
         raise ValueError
@@ -101,7 +105,7 @@ def _read(fd):
         if "filename" in part:
             part["filename"] = Path(part["filename"]).name
     report["pause_requested"] = _paused(fd)
-    report["stale"] = report["phase"] not in FINISHED and time.time() - info.st_mtime > 180
+    report["stale"] = report["phase"] not in FINISHED and time.time() - modified > 180
     report["controllable"] = not report["stale"] and report["phase"] not in FINISHED
     return report
 

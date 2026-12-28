@@ -1,7 +1,7 @@
 """Same-origin action endpoint. Verify credentials before handling any user-supplied paths."""
 
 from jobs import Invalid
-from . import motion
+from . import motion, outputs
 import hmac
 import json
 import os
@@ -65,7 +65,7 @@ class Access:
                 "application/json; charset=utf-8",
             )
 
-        if h.path not in ("/api/control", "/api/jobs", "/api/motion"):
+        if h.path not in ("/api/control", "/api/jobs", "/api/motion", "/api/outputs"):
             return reply(404, "Not found.")
         for key in ("Host", "Content-Length", "Content-Type", "Origin", "X-Clear-View-Control"):
             if len(h.headers.get_all(key, [])) != 1:
@@ -102,6 +102,17 @@ class Access:
             request = json.loads(data)
             if not isinstance(request, dict):
                 raise ValueError
+            if h.path == "/api/outputs":
+                if request:
+                    raise ValueError
+                try:
+                    result = outputs.collect(self.manager)
+                    return h.respond(
+                        200, json.dumps(dict(ok=True, **result), allow_nan=False).encode(),
+                        "application/json; charset=utf-8",
+                    )
+                except (OSError, KeyError, TypeError, ValueError, RuntimeError, ArithmeticError):
+                    return reply(503, "Output locations are currently unavailable.")
             if h.path == "/api/motion":
                 if set(request) != {"action"} or request["action"] not in ("pause", "resume"):
                     raise ValueError
