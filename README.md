@@ -4,13 +4,13 @@
 <h1 align="center">Clear View</h1>
 <p align="center"><strong>Turn a 1080p film or episode into a 4K HEVC movie on your own Linux workstation.</strong></p>
 <p align="center">
-  <a href="#battlestar-galactica-face-comparisons">Face comparisons</a> · <a href="#quick-start">Quick start</a> · <a href="#choose-audio-tracks">Audio</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#reading-the-interpolation-dashboard">Motion dashboard</a><br>
-  <a href="#rendering-pipeline">Pipeline</a> · <a href="#where-the-rust-code-lives">Rust source</a> · <a href="#how-the-rtx-3090-kernels-work">RTX 3090 kernels</a> · <a href="#dual-gpu-frame-interpolation">59.94 fps</a> · <a href="#performance">Benchmarks</a>
+  <a href="#battlestar-galactica-face-comparisons">Face comparisons</a> · <a href="#quick-start">Quick start</a> · <a href="#choose-audio-tracks">Audio</a> · <a href="#install-flashvsr">GPU setup</a> · <a href="#reading-the-interpolation-dashboard">Motion dashboard</a> · <a href="#output-files">Output files</a><br>
+  <a href="#rendering-pipeline">Pipeline</a> · <a href="#where-the-rust-code-lives">Rust source</a> · <a href="#how-the-rtx-3090-kernels-work">RTX 3090 kernels</a> · <a href="#dual-gpu-frame-interpolation">59.94 fps</a> · <a href="#performance">Benchmarks</a> · <a href="#experimental-rtx-3090-optimizations">Experiments</a>
 </p>
 
 Clear View is an open-source application for **upscaling long videos with AI**. It runs [FlashVSR+ Turbo](https://github.com/OpenImagingLab/FlashVSR_Plus) on a local NVIDIA GPU. The model uses neighboring frames to reconstruct detail as people and objects move. You get a 3840 × 2160 Matroska file at the original frame rate, with your choice of audio tracks, compatible subtitles, attachments and chapters.
 
-For smoother playback, [add a second 4K master at 59.94 fps](#dual-gpu-frame-interpolation). One or two additional GPUs can generate intermediate frames as soon as the upscaler verifies a segment. You can keep both versions and decide which motion you prefer on your display.
+For smoother playback, [add a second 4K master at 59.94 fps](#dual-gpu-frame-interpolation). One or two additional GPUs can generate intermediate frames as soon as the upscaler verifies a segment. You can keep both versions and decide which motion you prefer on your display. Open [Output files](#output-files) to see which version is ready and copy its full path.
 
 The project started with the two parts of *Battlestar Galactica*’s 2003 miniseries. A familiar face makes a good test. Can you see more detail around the eyes? Does that detail still look like the same person when they turn their head? And if a single episode ties up a GPU for two days, how soon can you decide whether the result is worth it?
 
@@ -145,10 +145,10 @@ Both bundled videos are silent, original animation. The dashboard screenshots sh
 **Rust schedules and verifies work on the CPU. Triton compiles the RTX 3090 kernels that run on the GPU.** Python connects the dashboard to the queue, prepares the video and runs FlashVSR+ through PyTorch. To follow a render in the code, start with the [three Rust components](#where-the-rust-code-lives) or the [SM86 kernel walkthrough](#how-the-rtx-3090-kernels-work).
 
 <p align="center">
-  <a href="docs/diagrams/01-Pipeline.png"><img src="docs/diagrams/01-Pipeline.png" width="680" alt="Clear View scans a 1080p source, upscales it with FlashVSR+ and verifies each 4K segment. These feed the original-rate MKV and an optional 59.94 fps copy that inherits its tracks."></a>
+  <a href="docs/diagrams/01-Pipeline.png"><img src="docs/diagrams/01-Pipeline.png" width="680" alt="Clear View scans a 1080p source, upscales it with FlashVSR+ and verifies each 4K segment. These feed the original-rate MKV and an optional 59.94 fps copy that inherits its tracks. Output files shows their paths."></a>
 </p>
 
-[View all five diagrams as a PDF](docs/diagrams/Clear-View-Flowcharts.pdf) · [Full-resolution images](docs/diagrams) · [Editable SVG files](docs/diagrams/sources)
+[View all six diagrams as a PDF](docs/diagrams/Clear-View-Flowcharts.pdf) · [Full-resolution images](docs/diagrams) · [Editable SVG files](docs/diagrams/sources)
 
 ### Follow one segment through Clear View
 
@@ -156,6 +156,7 @@ Both bundled videos are silent, original animation. The dashboard screenshots sh
 2. **Render the picture.** The [GPU worker](gpu/backend.py) keeps one model loaded. FFmpeg decodes the requested 1080p frames, FlashVSR+ reconstructs detail across time, and NVENC produces a silent 4K HEVC segment at the input frame rate.
 3. **Publish a checkpoint.** The [Rust verifier](verifier/src/main.rs) checks the encoded stream, decodes every frame and computes a file digest. The engine publishes a receipt with the frame range, size, digest and timings. The dashboard can now [play the segment](#monitoring-and-control) while the next one renders.
 4. **Create the files.** The [finalizer](finalize.py) joins verified segments without re-encoding the video and adds the [chosen soundtrack](#choose-audio-tracks), subtitles and chapters. The optional [RIFE worker](#dual-gpu-frame-interpolation) can start from those same checkpoints before the first movie is complete. Its final assembly waits for the first MKV so both versions carry the same tracks.
+5. **Locate the movies.** Open [Output files](#output-files) to see the destination, frame rate and readiness of each version. Copy the full path or just the folder.
 
 The example shows a 23.976 fps source. The upscaler preserves [other supported input rates](#input-and-output-contract) too. The optional 59.94 fps conversion currently requires 23.976 fps 4K checkpoints.
 
@@ -218,9 +219,38 @@ Replace `0` with the physical index from `nvidia-smi` or a full GPU UUID. Before
 
 **Pause processing** lets the current work finish verification. Choose the scene option when motion continuity matters most. Wait for **Paused** before using the GPU for another task. **Resume** checks saved work and continues. Jobs are processed in order. A paused or failed job holds later work until resumed or resolved.
 
+### Output files
+
+Choose **Output files** in the dashboard toolbar or the interpolation panel. On narrow screens the toolbar button reads **Files**. You can also open [Output files on the workstation](http://127.0.0.1:17860/#outputs) or add `/#outputs` to your [LAN dashboard address](#optional-lan-access).
+
+<p align="center">
+  <a href="docs/images/output-files.png"><img src="docs/images/output-files.png" width="740" alt="Output files showing both 4K versions of Part 1 ready, Part 2 rendering and a second Part 2 file planned, with full paths and copy buttons."></a>
+</p>
+
+The screenshot uses illustrative names, paths, sizes and job states. **The first two rows are the same episode.** Read the part name first, then choose the motion you want.
+
+| Version in this example | What you get |
+| --- | --- |
+| **Original · 23.976 fps** | The 4K upscale at the source frame rate. “Original” refers to motion timing. The 1080p input stays in its original location. |
+| **Interpolated · 59.94 fps** | A second 4K movie with [RIFE-generated frames](#where-the-extra-frames-come-from). It copies the first movie’s audio tracks and their default flags, subtitles, attachments and chapters. |
+
+**File size alone cannot identify the version.** The original-rate FlashVSR+ output uses NVENC HEVC Main 10 at constant QP 13. The interpolated version uses a separate x265 Main 10 encode at CRF 14 with the fast preset. These encoders use different rate controls. The higher frame rate can produce a smaller file if the average bitrate is lower.
+
+- **Ready** shows a completed file and its current size. **Planned**, **Rendering**, **Waiting** and **Finalizing** show where the file will appear. **Missing or changed** means Clear View could not confirm the finished file at the saved destination. Check the mount and filename before starting another render.
+- **Copy path** includes the filename. **Copy folder** gives you just its parent directory. If the browser blocks automatic copying, the dashboard selects the text so you can use your device’s **Copy** command.
+- **Paths belong to the workstation.** Paste one into its file manager, or open the corresponding location on a share mounted on your viewing device. Copying a path does not transfer the movie. [Play latest 4K](#monitoring-and-control) previews one silent checkpoint.
+
+#### How Clear View locates the files
+
+[The output collector](web/outputs.py) reads the destination recorded in each job’s `request.json` and the interpolation worker’s `manifest.json`. It pairs versions by checkpoint directory, so the filenames and folders can differ. It lists scheduled destinations even before the final MKVs exist.
+
+To show **Ready**, the collector checks the `finished.json` receipt against the expected path and frame count, then checks that the destination resolves directly to a regular file of the recorded size. For a queued upscale it also compares the job ID and the device and inode of both the file and its parent. For interpolation it checks the manifest’s SHA-256 digest and expects `ceil(5 × source frames / 2)` frames. These checks avoid rereading a multi-gigabyte movie every time you open the dialog. A same-size edit in place can escape detection.
+
+The public `/api/status` response omits full destinations. The dialog requests them separately with a [same-origin, authenticated POST](web/auth.py) to `/api/outputs`. The endpoint accepts an empty JSON object and has no path parameter. Loopback access works automatically. On another device, enter your private dashboard code and select **Show paths**. **Remember for this tab** is optional.
+
 ### Optional LAN access
 
-The default listener is loopback. To add a trusted private subnet, append `--lan` followed by the workstation's IPv4 interface address and prefix, for example `--lan 10.1.2.3/24`. Open `http://10.1.2.3:17860/` using the actual address. Other private subnets and public addresses are rejected. Use the private code from `$HOME/.local/state/clear-view/control-code.txt`, or the file under your custom state directory, for remote browsing, inspecting audio, queueing and controls.
+The default listener is loopback. To add a trusted private subnet, append `--lan` followed by the workstation's IPv4 interface address and prefix, for example `--lan 10.1.2.3/24`. Open `http://10.1.2.3:17860/` using the actual address. Other private subnets and public addresses are rejected. Use the private code from `$HOME/.local/state/clear-view/control-code.txt`, or the file under your custom state directory, for remote browsing, inspecting audio, viewing output paths, queueing and controls.
 
 **Security boundary** — anyone on the allowed subnet can see status, video names, frames and available clips. HTTP provides no encryption. Local users on the same host can control the dashboard through loopback. Use a trusted single-user machine, keep the port off the internet and restrict each root to media you intend to share. For encrypted remote access, leave LAN mode disabled and use an SSH tunnel from a trusted client. Never share the control code, job directory or worker logs publicly.
 
@@ -289,12 +319,13 @@ The screenshot uses illustrative job names and readings. Open [Frame interpolati
 | **Source frames pending** | Verified upscale frames that still need interpolation. Future frames the upscaler has yet to produce are excluded. A shrinking count means interpolation is catching up. |
 | **Source fps** | How many source intervals the active cards process per second. Compare this with the upscale rate to see which stage sets the pace. The finished movie plays at 59.94 fps. |
 | **Part rows** | Each part's verified output frame count, expected total, filename and estimated finish. **Waiting for 4K** means the worker needs verified upstream footage. |
+| [**Output files**](#output-files) | See each part’s full 4K destinations, frame rates and file status. Copy a path or folder directly from the dialog. |
 | **GPU rows** | Each card's current range, progress, speed, utilization, VRAM and temperature. Utilization and memory readings cover the entire card, including other applications. |
 | **No update** | The active worker has gone more than three minutes without reporting. The dashboard keeps the last readings and disables interpolation controls until a fresh report arrives. |
 | **Pause interpolation** | Finish the current ranges and release the interpolation GPUs. You can cancel a pending pause. Wait for **Paused** before reusing those GPUs. The upscale continues. |
 | **Resume interpolation** | Continue from verified ranges. Remote actions use the same private control code as the rest of the dashboard. |
 
-**Pause processing** controls the original upscale. Interpolation can keep working through its backlog while the upscale is paused. **Play latest 4K** still plays a silent segment from the original upscale. To judge the interpolated result with all audio tracks, open the second MKV once its part says **File ready**.
+**Pause processing** controls the original upscale. Interpolation can keep working through its backlog while the upscale is paused. **Play latest 4K** still plays a silent segment from the original upscale. To judge the interpolated result with all audio tracks, open the **Interpolated · 59.94 fps** MKV when [Output files](#output-files) marks it **Ready**.
 
 ### Measured throughput and completion time
 
@@ -313,10 +344,12 @@ The dashboard estimates completion from recent processing rates and remaining wo
 
 ## Performance
 
-The reference RTX 3090 workstation ran **two separate comparisons on the same 109 frames**. The [host pipeline](#where-the-rust-code-lives) improved throughput by **7.36%**. With that pipeline active on both sides of a second test, the [SM86 kernels and layout changes](#how-the-rtx-3090-kernels-work) improved throughput by **11.94%**. Each percentage uses its own baseline.
+Three comparisons used the same **109 source frames** on one RTX 3090. The [Rust and host changes](#where-the-rust-code-lives) increased throughput by **7.36%** in test A. With the optimized host pipeline on both sides, [SM86 kernels and tensor layouts](#how-the-rtx-3090-kernels-work) added **11.94%** in test B. These two paths are part of Clear View.
+
+[Test C](#test-c-on-the-rtx-3090) measured **7.88% higher throughput** against a fresh SM86 control by changing transfers, color correction and scheduling. This was a separate workstation experiment. The public GPU worker still uses the test B approach. Each comparison has its own baseline, so the percentages do not add up to a release-wide speedup.
 
 <p align="center">
-  <a href="docs/diagrams/05-Benchmarks.png"><img src="docs/diagrams/05-Benchmarks.png" width="680" alt="Two matched 109-frame tests. The host changes cut active time from 190.740 to 177.669 seconds. GPU tuning cut it from 176.397 to 157.576 seconds. Corresponding MP4 segments matched byte for byte."></a>
+  <a href="docs/diagrams/05-Benchmarks.png"><img src="docs/diagrams/05-Benchmarks.png" width="680" alt="Three matched tests. Rust cut active time from 190.740 to 177.669 seconds, GPU tuning from 176.397 to 157.576 seconds and the combined experiment from 157.227 to 145.749 seconds."></a>
 </p>
 
 ### Results on the RTX 3090
@@ -332,16 +365,32 @@ The reference RTX 3090 workstation ran **two separate comparisons on the same 10
 
 **Test B saved 18.821 seconds of active time (10.67%).** Both runs used the optimized host pipeline. The reference used the existing GPU implementation with attention history in VRAM. The tuned run changed the attention schedule, fused elementwise operations, and reduced repeated tensor rearrangements. Its baseline was a fresh run, which explains the small timing difference from the last row of test A.
 
+### Test C on the RTX 3090
+
+**The combined experiment saved 11.479 seconds per 109 frames**, or **7.30% less active time**. Both combined runs finished faster than either control. The largest individual gain came from keeping resized RGB pixels in byte form until they reached the GPU.
+
+| Change from the SM86 control | Active seconds per run | Mean seconds | Source frames/s | Throughput change |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh control | 158.282, 156.172 | 157.227 | 0.6933 | — |
+| Upload RGB8 and reconstruct values on the GPU | 147.715 | 147.715 | 0.7379 | +6.44% |
+| Fuse border handling and wavelet blur | 155.478 | 155.478 | 0.7011 | +1.12% |
+| Prefetch input and overlap encoding with cache restoration | 151.042 | 151.042 | 0.7217 | +4.10% |
+| **All three changes** | **144.982, 146.515** | **145.749** | **0.7479** | **+7.88%** |
+
+The [seven-run CSV](docs/benchmarks/rtx-3090-experiment.csv) gives run order, startup, active time, input wait, GPU readings and match counts. Blank cells mark counters specific to other configurations. Rates use total verified source frames divided by total active seconds for each configuration. Each percentage compares that rate with the pooled control rate, using unrounded times.
+
+The two control times differed by **1.34%** of their mean. Each individual change ran once. The blur result falls inside that observed spread, so its speed benefit is inconclusive. The changes also reduce some of the same waiting time. The combined result comes from two measured runs. See [how the three changes work](#experimental-rtx-3090-optimizations) for the transfer sizes, memory checks and scheduling limits.
+
 ### What the tests measured
 
-- **Workload.** Each run used zero-based source frames 13,446 through 13,554 inclusive. A 61-frame segment followed by a 48-frame continuation exercised a checkpoint inside a shot. The 1920 × 1080 source ran at `24000/1001` fps. All four runs used FlashVSR+ Turbo, BF16, seed 1, five levels of wavelet color correction and 3840 × 2160 HEVC Main 10 with NVENC P7 HQ at constant QP 13.
-- **Clock.** Active time ran from the first render request through the last segment verification. It includes input preparation, inference, color correction, diagnostic frame hashing, encoding and verification. The table reports startup separately. Shutdown, offline comparisons and final MKV assembly are outside that window.
-- **Output checks.** For each comparison, all 109 frame hashes matched before encoding and again after decoding. The checks also compared timing and HEVC metadata. Each of the two optimized MP4 segments matched its reference byte for byte. This tests agreement with the reference path on this sample. It does not establish how faithfully the model reconstructs the original scene or guarantee identical results on other clips.
-- **Scope.** These are individual historical runs from the workstation implementation that preceded this portable release. They show the effect of each change on that hardware. We have not repeated the GPU benchmark end to end on a fresh installation of the portable release. The [CPU demo](#quick-start) and [offline SM86 compilation](#reproducing-the-build) exercise different parts of the software.
+- **Workload.** Each run used zero-based source frames 13,446 through 13,554 inclusive. A 61-frame segment followed by a 48-frame continuation exercised a checkpoint inside a shot. The 1920 × 1080 source ran at `24000/1001` fps. All runs used FlashVSR+ Turbo, BF16, seed 1, five levels of wavelet color correction and 3840 × 2160 HEVC Main 10 with NVENC P7 HQ at constant QP 13.
+- **Clock.** Active time ran from the first render request through the last segment verification. It includes input preparation, inference, color correction, diagnostic frame hashing, encoding and verification. Startup is separate. In test C it averaged 15.517 s for the control and 14.360 s for the combined configuration. Shutdown, offline comparisons and final MKV assembly are outside that window.
+- **Output checks.** Each comparison matched all 109 frame hashes before encoding and after decoding. In test C, each of the seven runs matched the archived SM86 reference from test B at four points — SHA-256 digests of 10-bit planar GBR frames, decoded 10-bit YUV frames and presentation timestamps, HEVC stream metadata, and both complete MP4 files byte for byte. This establishes bit identity for these two segments only. It says nothing about how closely the model reconstructed the scene or whether a different shot will match.
+- **Scope.** Tests A and B used one run per configuration on the development workstation. Test C ran in an isolated process with the same Rust verifier. The three experimental adapters are outside this release. We have not repeated these GPU benchmarks on a fresh installation or measured a full episode with test C. The [CPU demo](#quick-start) and [offline SM86 compilation](#reproducing-the-build) exercise different parts of the software.
 
 ### Estimate a render
 
-Use **remaining source frames ÷ verified source frames per second**. For example, one minute at 23.976 fps contains about 1,439 frames. At 0.6917 source frames/s, the upscale takes roughly 35 minutes of active processing. Allow extra time for startup, interruptions and final assembly. For a longer run, compare your dashboard rate with the [12-hour measurements](#measured-throughput-and-completion-time), which include two interpolation GPUs working alongside the upscaler.
+Use **remaining source frames ÷ verified source frames per second**. For example, one minute at 23.976 fps contains about 1,439 frames. At the test B sample rate of 0.6917 source frames/s, the upscale takes roughly 35 minutes of active processing. Allow extra time for startup, interruptions and final assembly. For a longer run, compare your dashboard rate with the [12-hour measurements](#measured-throughput-and-completion-time), which include two interpolation GPUs working alongside the upscaler.
 
 When comparing configurations, use the same shots, frame boundaries, model revision, seed and encoding settings. Record the GPU and driver, startup time, active wall time, verified frame count and output checks. Report throughput gain as `(new fps / baseline fps − 1) × 100` and time saved as `(1 − new seconds / baseline seconds) × 100`.
 
@@ -482,6 +531,42 @@ The [mask cache](gpu/resident.py#L71-L102) exploits a property of this specific 
 - **During output**, the decoder processes groups serially and the worker applies five levels of wavelet color correction. The [writer](gpu/gpu_opt.py#L67-L98) crops eight rows from the top and eight from the bottom, packs 10-bit planar GBR and stages up to 240 frames in an anonymous file in `/dev/shm` (about 11.1 GiB). After decoder workspaces are released, [FFmpeg](gpu/video_io.py) converts to limited-range BT.709 P010 and starts NVENC in HEVC Main 10 mode, preset P7 HQ, constant QP 13. This is a lossy, high-bitrate encode.
 
 **Why GPU utilization varies.** CUDA inference, host transfers, CPU preparation, fixed-function video encoding and verification use different resources. A dip in GPU utilization can coincide with useful work, especially during a phase change. To locate a bottleneck, compare verified frames per second with the worker’s `window_wait`, `state_save`, `state_load`, `inference` and `decode_encode` timings. The wait and transfer counters sit inside the larger phases, so summing all five would double-count time.
+
+### Experimental RTX 3090 optimizations
+
+[Test C](#test-c-on-the-rtx-3090) asked how much work the 3090 could avoid while producing the same encoded bytes. It kept the model, precision, frame order, resize filter, five color levels and encoder settings fixed. The links below identify the existing code that the experiment used as its control. There is no switch to enable the prototype in this release.
+
+<p align="center">
+  <a href="docs/diagrams/06-Experiments.png"><img src="docs/diagrams/06-Experiments.png" width="680" alt="The trial uploaded byte RGB, fused 920 of 1,090 blur calls and restored attention history during encoding. Combined throughput rose from 0.6933 to 0.7479 source frames per second."></a>
+</p>
+
+#### 1. Upload RGB bytes and rebuild the exact values on the GPU
+
+The [reader](gpu/gpu_opt.py) decodes RGB24 with FFmpeg, adds four rows above and below the 1080p image and uses Pillow bicubic resizing to reach 3840 × 2176. The control normalizes these pixels on the CPU and moves floating-point data to the GPU. A single three-channel frame occupies **95.625 MiB as FP32**. The experiment kept the resized bytes in pinned host memory and reused a **23.906 MiB RGB8** staging buffer on the GPU.
+
+Each channel has only 256 possible byte values. The prototype computed `x / 127.5 − 1` in the same FP32 operation order on the CPU for all 256, then copied two lookup tables to the device. One table holds BF16 values for the model. The second keeps FP32 values for the color reference. The worker can upload the same bytes again for color correction without introducing BF16 rounding into the reference.
+
+Before inference, 28 CUDA comparisons checked 175,104 values and the tensor strides, including windows crossing a batch boundary and repeated end frames. The trial counted 222 model input requests and 109 color reference requests. With repeated frames included, `331 × 3840 × 2176 × 3` gives **8,297,349,120 bytes** of RGB payload per compact run. This count excludes other PCIe traffic, including attention history.
+
+#### 2. Combine replicated borders and Gaussian blur
+
+The [existing wavelet path](gpu/exact_layout.py) caches the filter coefficients. At each level it creates a padded image by repeating edge pixels, then applies a 3 × 3 convolution independently to each color channel. The sample required **1,090 blur calls** across 109 frames, two images per frame (prediction and reference) and five dilation radii (1, 2, 4, 8 and 16 pixels).
+
+The prototype Triton kernel clamps each sample coordinate to the image bounds as it reads, eliminating the padded allocation. It applies the nine Gaussian weights in the reference order with FP32 fused multiply-adds. Four output rows spaced one dilation apart share input rows. This reduces the logical reads for four outputs from 36 to 18. Actual memory traffic also depends on caching.
+
+Only the planar NCHW layout passed the full-resolution checks at all five radii. The channels-last path failed a layout check before numerical comparison. The worker used the fused path **920 times** and the existing implementation **170 times**. The matching output covers that mixture. The small timing difference needs more repetitions.
+
+#### 3. Prepare a continuation during encoding
+
+The public [session](gpu/gpu_opt.py) normally waits for FFmpeg to return before the next segment restores its attention history. This is separate from the [Rust queue’s verification overlap](#scheduling-overlap-and-pauses), which begins once an encoded segment exists. The experiment changed the handoff between two segments of the same shot.
+
+1. Near the end of the first segment’s decoder pass, the CPU starts preparing input for the next range. A host memory check budgets for full FP32 input plus 16 GiB of headroom. The worker accepts prepared data only for the expected session and frame range.
+2. After releasing decoder workspaces, a background thread runs the unchanged FFmpeg and NVENC command. The main CUDA thread uses the [two pinned buffers](gpu/prefetch.py) to restore the next segment’s BF16 attention keys and values from RAM. The 15,300 MiB cache plus 4,096 MiB of headroom requires **more than 19,396 MiB free** before reservation. The measured handoff had 19,878 MiB free.
+3. The next transformer pass waits for both the transfer and a successful encode. Insufficient memory keeps the operation serial. A failed encode releases staged state before a serial retry. Each scene cut resets history, so this test says little about workloads dominated by short shots.
+
+In the combined runs, cache restoration overlapped **1.707 s of 2.624 s** and **1.735 s of 3.189 s** of FFmpeg process time. These intervals include process overhead. They measure concurrency. The effect on total time depends on how much other work can proceed. Mean input wait also fell from **9.691 s to 4.645 s**. The active clock already includes these effects.
+
+The combined runs peaked at **24,139 MiB** of device memory and **83 °C** in two-second, device-wide samples. Those readings include other GPU clients and can miss brief peaks. For a new workload, compare verified throughput and output hashes over several shots before drawing conclusions from utilization alone.
 
 ### Reproducing the build
 

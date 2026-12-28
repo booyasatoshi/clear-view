@@ -49,6 +49,8 @@ nice -n 12 python3 -B motion_worker.py "$HOME/.config/clear-view/motion.json"
 
 Open [the interpolation panel](../README.md#reading-the-interpolation-dashboard) at `/#motion`. Its independent pause and resume control uses the existing dashboard authorization mechanism. An empty file named `pause` in the state directory requests a pause, and removing it resumes work. Workers finish in-flight segments before releasing GPU resources. The controller continues to run while paused. If the operating system stops the worker mid-segment, the next startup recomputes only uncommitted work and verifies existing receipts.
 
+Choose [Output files](../README.md#output-files) in the panel or open `/#outputs`. The dialog pairs each original-rate 4K movie with its 59.94 fps destination. Wait for **Ready** before copying a movie from the workstation. Remote viewers need the dashboard code to see full paths.
+
 ## Timing, quality and verification
 
 A source interval beginning at frame i owns output frame numbers from ceil(5i/2) up to but excluding ceil(5(i+1)/2). Fractional positions repeat 0, 0.4, 0.8, 0.2, 0.6 across each pair of input intervals. The scheduler gives each GPU a distinct range of at most 120 source frames. The last interval in each checkpoint waits for the next verified source frame, even at odd boundaries. At the end of the episode it holds the last frame. At detected cuts it holds the outgoing image until the first output timestamp of the next shot. Detection can miss cuts and overreact to flashes. Fast occlusions and fine texture can still produce interpolation artifacts.
