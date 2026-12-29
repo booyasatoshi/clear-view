@@ -15,6 +15,7 @@ import tempfile
 import traceback
 
 import check_weights
+import pipeline
 from video_io import cadence, encoder
 
 REPO = Path(__file__).resolve().parents[1]
@@ -142,39 +143,46 @@ def check_task(root, job, task, last, continuing):
 def consume(root, job, gpu, monitor):
     session = None
     last = None
-    for line in sys.stdin:
-        task = json.loads(line)
-        if task.get("quit") is True:
-            return
-        start = time.monotonic()
-        out = check_task(root, job, task, last, session is not None)
-        first, end = task["first"], task["end"]
-        if task["new"]:
-            session = gpu.Session(job["fps"])
+    try:
+        for line in sys.stdin:
+            task = json.loads(line)
+            if task.get("quit") is True:
+                return
+            start = time.monotonic()
+            out = check_task(root, job, task, last, session is not None)
+            first, end = task["first"], task["end"]
+            if task["new"]:
+                session = gpu.Session(job["fps"])
 
-        def progress(phase, n):
-            data = monitor.telemetry()
-            if data["temperature_c"] >= 87:
-                raise RuntimeError("WAIT GPU needs cooling")
-            if shutil.disk_usage(out.parent).free < 5 * (2**30):
-                raise RuntimeError("WAIT disk reserve")
-            emit(event="progress", phase=phase, n=n, gpu=data)
+            def progress(phase, n):
+                data = monitor.telemetry()
+                if data["temperature_c"] >= 87:
+                    raise RuntimeError("WAIT GPU needs cooling")
+                if shutil.disk_usage(out.parent).free < 5 * (2**30):
+                    raise RuntimeError("WAIT disk reserve")
+                emit(event="progress", phase=phase, n=n, gpu=data)
 
-        stats = session.render(
-            Path(job["source"]),
-            first,
-            end,
-            job["frames"],
-            task["skip"],
-            task["carry"],
-            out,
-            progress,
-        )
-        stats.update(frames=end - first, backend_s=round(time.monotonic() - start, 4))
-        last = end
-        if not task["carry"]:
-            session = None
-        emit(event="rendered", metrics=stats)
+            stats = session.render(
+                Path(job["source"]),
+                first,
+                end,
+                job["frames"],
+                task["skip"],
+                task["carry"],
+                out,
+                progress,
+                hint=pipeline.next_range(task),
+            )
+            stats.update(
+                frames=end - first, backend_s=round(time.monotonic() - start, 4)
+            )
+            last = end
+            if not task["carry"]:
+                session = None
+            emit(event="rendered", metrics=stats)
+    finally:
+        if session is not None:
+            session.close()
 
 
 def check_encoder(root, rate):
@@ -261,6 +269,7 @@ def run():
             raise RuntimeError("Unexpected inference configuration")
         emit(
             event="ready",
+            optimizations=pipeline.install(gpu),
             gpu=monitor.telemetry(),
             gpu_index=index,
             kernels="sm86" if sm86 else "resident",

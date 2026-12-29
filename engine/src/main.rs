@@ -445,8 +445,15 @@ impl Plan {
     fn count(&self) -> u64 {
         self.end - self.start
     }
-    fn request(&self, src: &Path, total: u64, tmp: &Path, new_session: bool) -> V {
-        json!({"path":src,"first":self.start,"end":self.end,"total":total,"skip":self.skip,"carry":self.carry,"out":tmp,"new":new_session})
+    fn request(&self, src: &Path, total: u64, tmp: &Path, new_session: bool, cuts: &[u64]) -> V {
+        let mut task = json!({"path":src,"first":self.start,"end":self.end,"total":total,"skip":self.skip,"carry":self.carry,"out":tmp,"new":new_session});
+        // The worker may prepare input, but only the next real request can
+        // begin inference. Never speculate past a scene reset or the last frame.
+        if self.carry {
+            let next = Self::choose(self.end, total, true, false, cuts);
+            task["next"] = json!({"end":next.end, "carry":next.carry});
+        }
+        task
     }
 }
 fn cuts(text: &str, num: u64, den: u64) -> R<Vec<u64>> {
@@ -953,7 +960,7 @@ fn production(cfg: &Config, state: &mut V) -> R<()> {
             let p = Plan::choose(pos, total, prev, first, &list);
             let temp = prepare_stage(&dir, p)?;
             let t = Instant::now();
-            device.send(p.request(path, total, &temp, first || !prev))?;
+            device.send(p.request(path, total, &temp, first || !prev, &list))?;
             // The backend is running independently while the CPU checks the previous checkpoint.
             if let Some((prior, data)) = pending.take() {
                 commit(cfg, &dir, prior, data, &mut cur, total, true)?;

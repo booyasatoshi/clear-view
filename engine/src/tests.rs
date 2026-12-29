@@ -109,6 +109,29 @@ fn scene_and_overlap_scheduling() {
 }
 
 #[test]
+fn lookahead_matches_scheduler_and_stops_at_cuts() {
+    let src = Path::new("source");
+    let out = Path::new("stage");
+    let cuts = [100, 240, 300, 335, 750];
+    let total = 1211;
+    let mut start = 0;
+    let mut continuing = false;
+    while start < total {
+        let plan = Plan::choose(start, total, continuing, false, &cuts);
+        let req = plan.request(src, total, out, !continuing, &cuts);
+        if plan.carry {
+            let next = Plan::choose(plan.end, total, true, false, &cuts);
+            assert_eq!(req["next"], json!({"end":next.end, "carry":next.carry}));
+            assert_eq!(next.skip, 0);
+        } else {
+            assert!(req.get("next").is_none());
+        }
+        start = plan.end;
+        continuing = plan.carry;
+    }
+}
+
+#[test]
 fn pause_does_not_mark_done() {
     let d = Fixture::new();
     let cfg = Config::load(&d.0).unwrap();

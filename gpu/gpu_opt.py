@@ -2,6 +2,10 @@
 # Based on OpenImagingLab/FlashVSR_Plus, b515ffc6dba57fdc9ad84c66cadd87d05f27590a.
 # Clear View changes: stream fixed-size temporal windows and stage 10-bit frames for NVENC.
 """Video worker. Imported once after disk and GPU checks. Shares the verified Turbo implementation."""
+
+from contextlib import ExitStack
+from functools import partial
+import overlap
 import time, torch, tempfile, shutil, subprocess as sp, numpy as np
 from concurrent.futures import ThreadPoolExecutor, Future
 from collections import deque
@@ -26,6 +30,10 @@ from models.blocks import DiTBlock
 
 DiTBlock.forward_stream = resident.block
 assert dt == torch.bfloat16 and cfg.temporal_compression == 4
+
+
+# Set by pipeline.install only after device checks and qualification.
+optimizations = None
 
 
 class Frames:
@@ -100,13 +108,19 @@ class Writer:
 class Session:
     def __init__(self, rate):
         self.rate = rate
+        self.pending = None
         self.history = History()
         self.dormant = None
         self.memory = None
         self.index = 0
         self.gen = torch.Generator(device=dev).manual_seed(1)
 
-    def infer(self, shot, length, carry, progress):
+    def close(self):
+        pending, self.pending = self.pending, None
+        if pending is not None:
+            pending.close()
+
+    def infer(self, shot, length, carry, progress, prepared):
         p = b.denoiser.LQ_proj_in
         b.decoder.reset()
         if not self.index:
@@ -124,11 +138,14 @@ class Session:
         ts = b.scheduler.timesteps(1, dev, dt)[0]
         results = []
         torch.cuda.empty_cache()
-        resident.reserve(model)
+        staged = prepared is not None and prepared.claim(resident, model, self.dormant)
+        if not staged:
+            resident.reserve(model)
         if self.index:
             # Restore the full context only at a checkpoint inside a long shot.
             assert self.index >= 2 and self.dormant is not None
-            self.history.load(resident.storage, self.dormant)
+            if not staged:
+                self.history.load(resident.storage, self.dormant)
             self.dormant = None
             state.attention_cache = [block.self_attn._kv for block in b.denoiser.blocks]
             p._stream_cache1 = p._stream_cache1.to(dev)
@@ -165,7 +182,7 @@ class Session:
         resident.release(model)
         return results
 
-    def decode(self, ys, shot, skip, out, carry, progress):
+    def decode(self, ys, shot, skip, out, carry, progress, prepare, metrics):
         dec = b.decoder.module
         if self.memory is not None:
             dec.mem = [x.to(dev) if x is not None else None for x in self.memory]
@@ -180,9 +197,10 @@ class Session:
             or shutil.disk_usage("/dev/shm").free < expected + 2**30
         ):
             raise RuntimeError("WAIT insufficient tmpfs space for this chunk")
-        with tempfile.TemporaryFile(dir="/dev/shm") as raw, ThreadPoolExecutor(
-            1
-        ) as pool:
+        with (
+            tempfile.TemporaryFile(dir="/dev/shm") as raw,
+            ThreadPoolExecutor(1) as pool,
+        ):
             w = Writer(raw, pool)
             for offset, n, i, latent in ys:
                 ncond = 13 if not i else 4 * ((n + 3) // 4)
@@ -203,6 +221,9 @@ class Session:
                     del z
                 del current, ref, lat
                 progress("decoder", offset + n)
+                if prepare and 0 < frames + skip - offset - n <= 16:
+                    prepare()
+                    prepare = None
             w.close()
             assert w.sent == sum(x[1] for x in ys) - skip
             assert raw.tell() == expected
@@ -218,11 +239,37 @@ class Session:
                 torch.cuda.mem_get_info()[0] // 2**20,
             )
             progress("encoding", offset + n)
-            for attempt in range(3):
+            if prepare:
+                prepare()
+
+            def encode(target, stage=False):
                 raw.seek(0)
-                proc = sp.run(
-                    encoder(out, self.rate), stdin=raw, stderr=sp.PIPE, text=True
+                run = partial(
+                    sp.run,
+                    encoder(target, self.rate),
+                    stdin=raw,
+                    stderr=sp.PIPE,
+                    text=True,
                 )
+                if stage:
+                    return self.pending.encode(
+                        run,
+                        torch.cuda,
+                        resident,
+                        model,
+                        self.history,
+                        self.dormant,
+                        metrics,
+                    )
+                return run()
+
+            for attempt in range(3):
+                if self.pending is not None:
+                    proc = overlap.encode_attempt(
+                        out, partial(encode, stage=attempt == 0)
+                    )
+                else:
+                    proc = encode(out)
                 if not proc.returncode:
                     break
                 print(proc.stderr[-1024:])
@@ -235,31 +282,72 @@ class Session:
                 time.sleep(10)
 
     @torch.inference_mode()
-    def render(self, path, first, end, total, skip, carry, out, progress):
+    def render(self, path, first, end, total, skip, carry, out, progress, hint=None):
         length = end - first + skip
         torch.cuda.reset_peak_memory_stats()
         t = stamp()
-        with ThreadPoolExecutor(1) as pool:
-            shot = Frames(
-                path,
-                first - skip,
-                min(length + (4 if carry else 0), total - first + skip),
-                pool,
-                self.rate,
+        metrics = dict(prefetched=False, stage="serial", overlap_s=0.0)
+        before = optimizations.read() if optimizations else {}
+
+        def prepare():
+            stop, more = hint
+            if not overlap.can_prefetch(stop - end):
+                metrics["stage"] = "serial_ram"
+                return
+            self.pending = overlap.Handoff(
+                path, end, stop, total, more, self.rate, Frames, Windows
             )
-            self.history.save_s = self.history.load_s = 0.0
-            with Windows(shot, length, bool(self.index)) as windows:
-                ys = self.infer(windows, length, carry, progress)
-                shot.task.result()
-                u = stamp()
-                self.decode(ys, windows, skip, out, carry, progress)
-        v = stamp()
-        return dict(
-            window_wait=round(windows.wait, 4),
-            windows=windows.calls,
-            state_save=round(self.history.save_s, 4),
-            state_load=round(self.history.load_s, 4),
-            inference=round(u - t, 2),
-            decode_encode=round(v - u, 2),
-            peak_cuda_mib=round(torch.cuda.max_memory_allocated() / 2**20),
-        )
+            metrics["prefetched"] = True
+
+        try:
+            with ExitStack() as resources:
+                prepared, self.pending = self.pending, None
+                if prepared is not None:
+                    resources.callback(prepared.close)
+                    if not prepared.matches(
+                        path, first, end, total, skip, carry, self.rate
+                    ):
+                        # Hints never override a real task. Preserve the CPU cache
+                        # for the normal serial restore on a different request.
+                        prepared.close()
+                        prepared = None
+                metrics["used_prefetch"] = prepared is not None
+                if prepared is None:
+                    pool = resources.enter_context(ThreadPoolExecutor(1))
+                    shot = Frames(
+                        path,
+                        first - skip,
+                        min(length + (4 if carry else 0), total - first + skip),
+                        pool,
+                        self.rate,
+                    )
+                    windows = Windows(shot, length, bool(self.index))
+                else:
+                    shot, windows = prepared.shot, prepared.windows
+                self.history.save_s = self.history.load_s = 0.0
+                with windows:
+                    ys = self.infer(windows, length, carry, progress, prepared)
+                    shot.task.result()
+                    u = stamp()
+                    lookahead = prepare if optimizations and carry and hint else None
+                    self.decode(
+                        ys, windows, skip, out, carry, progress, lookahead, metrics
+                    )
+            v = stamp()
+            if optimizations:
+                metrics.update(
+                    {k: n - before[k] for k, n in optimizations.read().items()}
+                )
+            return dict(
+                window_wait=round(windows.wait, 4),
+                windows=windows.calls,
+                state_save=round(self.history.save_s, 4),
+                state_load=round(self.history.load_s, 4),
+                inference=round(u - t, 2),
+                decode_encode=round(v - u, 2),
+                peak_cuda_mib=round(torch.cuda.max_memory_allocated() / 2**20),
+                **metrics,
+            )
+        except BaseException:
+            self.close()
+            raise
